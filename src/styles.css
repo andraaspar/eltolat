@@ -23,7 +23,7 @@ body {
 }
 
 .app {
-  max-width: 1000px;
+  max-width: 1060px;
   margin: 0 auto;
   padding: 16px;
 }
@@ -48,15 +48,16 @@ main {
 }
 
 .board-wrap {
-  flex: 0 1 600px;
+  flex: 0 1 640px;
   min-width: 0;
 }
 
 .board {
   display: block;
   width: 100%;
-  aspect-ratio: 1;
   border-radius: 6px;
+  background: radial-gradient(ellipse at 50% 45%, #2b3540, #12161a 75%);
+  image-rendering: pixelated;
   box-shadow: 0 0 0 3px #11151a, 0 8px 30px rgba(0, 0, 0, 0.5);
   touch-action: none;
   cursor: crosshair;
@@ -242,6 +243,16 @@ button.primary {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.credits {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.credits a {
+  color: inherit;
 }
 
 @media (max-width: 760px) {

@@ -1,5 +1,13 @@
-// Canvas drawing for the board. Everything is in pixels; `t` is the tile size.
+// Isometric canvas drawing for the board, with OpenGFX sprites (see
+// src/assets/opengfx/README.md).
+//
+// The game's square grid is shown the way OpenTTD shows its map: tile (0, 0) at
+// the top, game x running down-right and game y down-left. All drawing is in
+// "world pixels", where a tile is 64x32 like an OpenTTD sprite; the caller
+// scales the context to fit.
 import { COLORS, MID, PIECES, hasPiece, type Analysis, type Dir, type Level, type Point, type Tracks } from './game/core.ts';
+import atlasUrl from './assets/opengfx/sprites.png';
+import atlasData from './assets/opengfx/sprites.json';
 
 export interface Scene {
   level: Level;
@@ -11,15 +19,103 @@ export interface Scene {
   time: number;
 }
 
-const GRASS = ['#86b553', '#81b04e'];
-const WATER = '#4a8fc9';
-const BALLAST = '#a89f91';
-const SLEEPER = '#6b4b32';
-const RAIL = '#e3e7ea';
-const RAIL_SHADOW = '#3f3a36';
+const TILE_W = 64;
+const TILE_H = 32;
+/** Room above the top tile for trees and buildings. */
+const TOP = 64;
+const BOTTOM = 8;
 const CONFLICT = '#ff1744';
 
-/** Cheap deterministic noise per tile, for placing trees etc. */
+// ---------------------------------------------------------------------------
+// Layout
+
+export interface Layout {
+  width: number;
+  height: number;
+  /** Screen position of the top corner of tile (0, 0). */
+  ox: number;
+  oy: number;
+}
+
+export function layout(lvl: Level): Layout {
+  return {
+    width: ((lvl.w + lvl.h) * TILE_W) / 2,
+    height: ((lvl.w + lvl.h) * TILE_H) / 2 + TOP + BOTTOM,
+    ox: (lvl.h * TILE_W) / 2,
+    oy: TOP,
+  };
+}
+
+/** Screen position of a point given in tiles, `z` pixels above the ground. */
+function project(L: Layout, fx: number, fy: number, z = 0): Point {
+  return [L.ox + ((fx - fy) * TILE_W) / 2, L.oy + ((fx + fy) * TILE_H) / 2 - z];
+}
+
+/** The tile under a screen point, or null when it is off the map. */
+export function pickTile(lvl: Level, sx: number, sy: number): { x: number; y: number; inside: boolean } {
+  const L = layout(lvl);
+  const a = (sx - L.ox) / (TILE_W / 2), b = (sy - L.oy) / (TILE_H / 2);
+  const fx = (a + b) / 2, fy = (b - a) / 2;
+  const clamp = (v: number, n: number) => Math.min(n - 1, Math.max(0, Math.floor(v)));
+  const inside = fx >= 0 && fy >= 0 && fx < lvl.w && fy < lvl.h;
+  return { x: clamp(fx, lvl.w), y: clamp(fy, lvl.h), inside };
+}
+
+// ---------------------------------------------------------------------------
+// Sprites
+
+const atlas = new Image();
+atlas.src = atlasUrl;
+let atlasReady = false;
+atlas.onload = () => (atlasReady = true);
+
+const FRAMES = atlasData.frames as Record<string, number[]>;
+
+/** Draws sprite `name` with its anchor at (x, y). */
+function sprite(ctx: CanvasRenderingContext2D, name: string | number, x: number, y: number) {
+  const f = FRAMES[name];
+  if (!f) throw new Error(`No sprite ${name}`);
+  const [sx, sy, w, h, ox, oy] = f;
+  ctx.drawImage(atlas, sx, sy, w, h, Math.round(x) + ox, Math.round(y) + oy, w, h);
+}
+
+/** Screen rectangle a sprite covers, for working out what overlaps what. */
+function spriteRect(name: string | number, x: number, y: number) {
+  const [, , w, h, ox, oy] = FRAMES[name];
+  return { x0: Math.round(x) + ox, y0: Math.round(y) + oy, x1: Math.round(x) + ox + w, y1: Math.round(y) + oy + h };
+}
+
+// OpenGFX sprite numbers.
+const GRASS = 3981;
+const WATER = 4061; // 5 shimmer frames: 4061/0 .. 4061/4
+const TREES = [1579, 1586, 1593, 1607, 1621];
+/** [yard, house] pairs. */
+const HOUSES = [[1487, 1488], [1489, 1490], [1491, 1492], [1493, 1494], [1495, 1496]];
+const ENGINE = 2929; // + view
+const WAGON = 2733; // + view
+
+// OpenTTD track bits, and which one each of the game's pieces is. Game north is
+// OpenTTD's north-east edge, game east its south-east edge, and so on.
+const X = 1, Y = 2, UPPER = 4, LOWER = 8, LEFT = 16, RIGHT = 32;
+const PIECE_BITS = [X, Y, RIGHT, LOWER, LEFT, UPPER];
+/** Track sprite on grass for a tile holding just these bits. */
+const PLAIN_TRACK: Record<number, number> = {
+  [Y]: 1011, [X]: 1012, [UPPER]: 1013, [LOWER]: 1014, [RIGHT]: 1015, [LEFT]: 1016,
+  [X | Y]: 1017, [UPPER | LOWER]: 1035, [LEFT | RIGHT]: 1036,
+};
+/** Rails without ground, one per bit, drawn over ballast. */
+const OVERLAY: Record<number, number> = { [X]: 1005, [Y]: 1006, [UPPER]: 1007, [LOWER]: 1008, [RIGHT]: 1009, [LEFT]: 1010 };
+
+/** Ballast for a junction, as OpenTTD picks it: leave grass on an unused edge. */
+function junctionGround(bits: number) {
+  if (!(bits & (X | UPPER | RIGHT))) return 1018; // nothing reaches the NE edge
+  if (!(bits & (X | LOWER | LEFT))) return 1019; // SW
+  if (!(bits & (Y | UPPER | LEFT))) return 1020; // NW
+  if (!(bits & (Y | LOWER | RIGHT))) return 1021; // SE
+  return 1022;
+}
+
+/** Cheap deterministic noise per tile, for picking trees and houses. */
 function hash(i: number, k: number) {
   const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
   return s - Math.floor(s);
@@ -30,254 +126,174 @@ function withAlpha(hex: string, a: number) {
   return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }
 
-function shade(hex: string, f: number) {
-  const n = parseInt(hex.slice(1), 16);
-  const c = (v: number) => Math.round(Math.min(255, Math.max(0, v * f)));
-  return `rgb(${c(n >> 16)}, ${c((n >> 8) & 255)}, ${c(n & 255)})`;
-}
-
 // ---------------------------------------------------------------------------
-// Terrain
+// Ground: terrain and track, all flat, drawn back to front.
 
-function drawTerrain(ctx: CanvasRenderingContext2D, lvl: Level, t: number, time: number) {
-  for (let y = 0; y < lvl.h; y++) {
-    for (let x = 0; x < lvl.w; x++) {
-      const i = y * lvl.w + x;
-      const px = x * t, py = y * t;
-      const kind = lvl.terrain[i];
-      ctx.fillStyle = kind === '~' ? WATER : GRASS[(x + y) & 1];
-      ctx.fillRect(px, py, t + 0.5, t + 0.5);
-      if (kind === '~') drawWaves(ctx, px, py, t, i, time);
-      if (kind === 'T') drawTrees(ctx, px, py, t, i);
-      if (kind === 'H') drawHouse(ctx, px, py, t, i);
-    }
-  }
-}
-
-function drawWaves(ctx: CanvasRenderingContext2D, px: number, py: number, t: number, i: number, time: number) {
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-  ctx.lineWidth = Math.max(1, t * 0.025);
-  for (let k = 0; k < 2; k++) {
-    const wx = px + t * (0.2 + hash(i, k) * 0.45) + Math.sin(time * 0.8 + i + k) * t * 0.04;
-    const wy = py + t * (0.25 + k * 0.45);
-    ctx.beginPath();
-    ctx.arc(wx, wy, t * 0.1, Math.PI * 1.15, Math.PI * 1.85);
-    ctx.arc(wx + t * 0.18, wy, t * 0.1, Math.PI * 1.15, Math.PI * 1.85);
-    ctx.stroke();
-  }
-}
-
-function drawTrees(ctx: CanvasRenderingContext2D, px: number, py: number, t: number, i: number) {
-  const trees: [number, number, number][] = [];
-  for (let k = 0; k < 4; k++) {
-    trees.push([0.22 + hash(i, k) * 0.56, 0.22 + hash(i, k + 9) * 0.56, 0.14 + hash(i, k + 5) * 0.06]);
-  }
-  trees.sort((a, b) => a[1] - b[1]);
-  for (const [tx, ty, r] of trees) {
-    const cx = px + tx * t, cy = py + ty * t;
-    ctx.fillStyle = 'rgba(0,0,0,0.18)';
-    ctx.beginPath();
-    ctx.ellipse(cx + r * t * 0.3, cy + r * t * 0.5, r * t, r * t * 0.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#2f6b2a';
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * t, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#4c9a3c';
-    ctx.beginPath();
-    ctx.arc(cx - r * t * 0.3, cy - r * t * 0.3, r * t * 0.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawHouse(ctx: CanvasRenderingContext2D, px: number, py: number, t: number, i: number) {
-  const roofs = ['#b5523b', '#8d5a3b', '#6d6e7a'];
-  const roof = roofs[Math.floor(hash(i, 1) * roofs.length)];
-  const m = t * 0.14;
-  const w = t - m * 2, h = t - m * 2;
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
-  ctx.fillRect(px + m + t * 0.05, py + m + t * 0.06, w, h);
-  ctx.fillStyle = roof;
-  ctx.fillRect(px + m, py + m, w, h);
-  // Ridge and the two roof halves.
-  ctx.fillStyle = shade(roof, 1.18);
-  ctx.fillRect(px + m, py + m, w, h / 2);
-  ctx.strokeStyle = shade(roof, 0.7);
-  ctx.lineWidth = Math.max(1, t * 0.03);
-  ctx.strokeRect(px + m, py + m, w, h);
+function diamond(ctx: CanvasRenderingContext2D, L: Layout, x: number, y: number) {
   ctx.beginPath();
-  ctx.moveTo(px + m, py + t / 2);
-  ctx.lineTo(px + t - m, py + t / 2);
-  ctx.stroke();
-  // Chimney.
-  ctx.fillStyle = '#5b4a42';
-  ctx.fillRect(px + t * (0.25 + hash(i, 2) * 0.4), py + m + h * 0.12, t * 0.1, t * 0.12);
+  for (const [cx, cy] of [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]]) ctx.lineTo(...project(L, cx, cy));
+  ctx.closePath();
 }
 
-// ---------------------------------------------------------------------------
-// Track
-
-const edgePoint = (cx: number, cy: number, t: number, d: Dir): Point => [cx + (MID[d][0] * t) / 2, cy + (MID[d][1] * t) / 2];
-
-/**
- * The two rails of a piece, each from one edge to the other. Rail ends sit on
- * the edge at a fixed offset, so pieces in neighbouring tiles always line up.
- */
-function railLines(cx: number, cy: number, t: number, a: Dir, b: Dir, gauge: number): [Point, Point][] {
-  const ends = (d: Dir): [Point, Point] => {
-    const [mx, my] = edgePoint(cx, cy, t, d);
-    const tx = -MID[d][1], ty = MID[d][0];
-    return [[mx + tx * gauge, my + ty * gauge], [mx - tx * gauge, my - ty * gauge]];
-  };
-  const [p1, p2] = ends(a);
-  const [q1, q2] = ends(b);
-  const len = (u: Point, v: Point) => Math.hypot(u[0] - v[0], u[1] - v[1]);
-  // The pairing with the shorter total length is the one that does not cross.
-  return len(p1, q1) + len(p2, q2) <= len(p1, q2) + len(p2, q1)
-    ? [[p1, q1], [p2, q2]]
-    : [[p1, q2], [p2, q1]];
-}
-
-function line(ctx: CanvasRenderingContext2D, a: Point, b: Point) {
-  ctx.beginPath();
-  ctx.moveTo(a[0], a[1]);
-  ctx.lineTo(b[0], b[1]);
-  ctx.stroke();
-}
-
-interface PieceDraw {
-  cx: number;
-  cy: number;
-  a: Dir;
-  b: Dir;
-  tint: string | null;
-}
-
-function drawPieces(ctx: CanvasRenderingContext2D, pieces: PieceDraw[], t: number) {
-  ctx.lineCap = 'round';
-  // Ballast first, under everything.
-  for (const p of pieces) {
-    const A = edgePoint(p.cx, p.cy, t, p.a), B = edgePoint(p.cx, p.cy, t, p.b);
-    ctx.lineWidth = t * 0.44;
-    ctx.strokeStyle = BALLAST;
-    line(ctx, A, B);
-    if (p.tint) {
-      ctx.lineWidth = t * 0.44;
-      ctx.strokeStyle = p.tint;
-      line(ctx, A, B);
-    }
-  }
-  // Sleepers.
-  for (const p of pieces) {
-    const A = edgePoint(p.cx, p.cy, t, p.a), B = edgePoint(p.cx, p.cy, t, p.b);
-    const dx = B[0] - A[0], dy = B[1] - A[1];
-    const len = Math.hypot(dx, dy);
-    const ux = dx / len, uy = dy / len;
-    const n = Math.max(2, Math.round(len / (t * 0.17)));
-    ctx.strokeStyle = SLEEPER;
-    ctx.lineWidth = Math.max(1.5, t * 0.06);
-    ctx.lineCap = 'butt';
-    for (let k = 0; k < n; k++) {
-      const f = (k + 0.5) / n;
-      const sx = A[0] + dx * f, sy = A[1] + dy * f;
-      const hw = t * 0.17;
-      line(ctx, [sx - uy * hw, sy + ux * hw], [sx + uy * hw, sy - ux * hw]);
-    }
-  }
-  // Rails.
-  ctx.lineCap = 'round';
-  for (const pass of [0, 1]) {
-    for (const p of pieces) {
-        ctx.strokeStyle = pass ? RAIL : RAIL_SHADOW;
-      ctx.lineWidth = Math.max(1, t * (pass ? 0.028 : 0.055));
-      for (const [u, v] of railLines(p.cx, p.cy, t, p.a, p.b, t * 0.1)) line(ctx, u, v);
-    }
-  }
-}
+const edgeMid = (x: number, y: number, d: Dir): Point => [x + 0.5 + MID[d][0] / 2, y + 0.5 + MID[d][1] / 2];
 
 function pieceTint(colors: Set<string> | undefined, time: number): string | null {
   if (!colors || colors.size === 0) return null;
-  if (colors.size > 1) return withAlpha(CONFLICT, 0.55 + 0.3 * Math.sin(time * 6));
-  return withAlpha(COLORS[[...colors][0]], 0.6);
+  if (colors.size > 1) return withAlpha(CONFLICT, 0.5 + 0.3 * Math.sin(time * 6));
+  return withAlpha(COLORS[[...colors][0]], 0.45);
 }
 
-function drawTrack(ctx: CanvasRenderingContext2D, s: Scene, t: number) {
+function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
   const { level: lvl, tracks, analysis } = s;
-  const pieces: PieceDraw[] = [];
+  const water = `${WATER}/${Math.floor(s.time * 2.5) % 5}`;
   for (let y = 0; y < lvl.h; y++) {
     for (let x = 0; x < lvl.w; x++) {
       const i = y * lvl.w + x;
-      const cx = (x + 0.5) * t, cy = (y + 0.5) * t;
+      const [px, py] = project(L, x, y);
+      const kind = lvl.terrain[i];
       const st = lvl.stationAt[i];
       if (st >= 0) {
-        const { ends, color } = lvl.stations[st];
-        pieces.push({ cx, cy, a: ends[0], b: ends[1], tint: withAlpha(COLORS[color], 0.6) });
+        sprite(ctx, lvl.stations[st].axis === 'x' ? 1011 : 1012, px, py);
         continue;
       }
+      if (kind === '~') {
+        sprite(ctx, water, px, py);
+        continue;
+      }
+      if (kind === 'H') {
+        sprite(ctx, HOUSES[Math.floor(hash(i, 1) * HOUSES.length)][0], px, py);
+        continue;
+      }
+      const mask = tracks[i];
+      let bits = 0;
+      for (let p = 0; p < 6; p++) if (hasPiece(mask, p)) bits |= PIECE_BITS[p];
+      if (!bits) {
+        sprite(ctx, GRASS, px, py);
+        continue;
+      }
+      const plain = PLAIN_TRACK[bits];
+      sprite(ctx, plain ?? junctionGround(bits), px, py);
+      // Tint the ballast of each piece in the colour of the trains that use it,
+      // then lay its rails again on top.
       for (let p = 0; p < 6; p++) {
-        if (!hasPiece(tracks[i], p)) continue;
-        const [a, b] = PIECES[p];
-        pieces.push({ cx, cy, a, b, tint: pieceTint(analysis.pieceColors.get(i * 6 + p), s.time) });
+        if (!hasPiece(mask, p)) continue;
+        const tint = pieceTint(analysis.pieceColors.get(i * 6 + p), s.time);
+        if (!tint && plain) continue;
+        if (tint) {
+          ctx.save();
+          diamond(ctx, L, x, y);
+          ctx.clip();
+          ctx.strokeStyle = tint;
+          ctx.lineWidth = 11;
+          ctx.lineCap = 'butt';
+          ctx.beginPath();
+          ctx.moveTo(...project(L, ...edgeMid(x, y, PIECES[p][0])));
+          ctx.lineTo(...project(L, ...edgeMid(x, y, PIECES[p][1])));
+          ctx.stroke();
+          ctx.restore();
+        }
+        sprite(ctx, OVERLAY[PIECE_BITS[p]], px, py);
       }
     }
   }
-  drawPieces(ctx, pieces, t);
 }
 
-function drawStations(ctx: CanvasRenderingContext2D, lvl: Level, t: number, analysis: Analysis) {
-  for (const st of lvl.stations) {
-    const px = st.x * t, py = st.y * t;
-    const color = COLORS[st.color];
-    const horiz = st.axis === 'x';
-    // Platforms on both sides of the track.
-    ctx.fillStyle = '#d7dadc';
-    ctx.strokeStyle = '#8a9197';
-    ctx.lineWidth = Math.max(1, t * 0.02);
-    for (const side of [-1, 1]) {
-      const off = side * t * 0.33;
-      const [rx, ry, rw, rh] = horiz
-        ? [px + t * 0.06, py + t / 2 + off - t * 0.11, t * 0.88, t * 0.22]
-        : [px + t / 2 + off - t * 0.11, py + t * 0.06, t * 0.22, t * 0.88];
-      ctx.fillRect(rx, ry, rw, rh);
-      ctx.strokeRect(rx, ry, rw, rh);
-      // Coloured canopy stripe.
-      ctx.fillStyle = color;
-      if (horiz) ctx.fillRect(rx + rw * 0.2, ry + rh * 0.3, rw * 0.6, rh * 0.4);
-      else ctx.fillRect(rx + rw * 0.3, ry + rh * 0.2, rw * 0.4, rh * 0.6);
-      ctx.fillStyle = '#d7dadc';
+// ---------------------------------------------------------------------------
+// Things that stand up: trees, houses, stations and trains. Each has a box on
+// the ground (in tiles) and is drawn after everything whose box lies behind it.
+
+interface Thing {
+  /** Ground box, in tiles. Larger x or y is nearer the viewer. */
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  rect: { x0: number; y0: number; x1: number; y1: number };
+  draw: () => void;
+}
+
+function thing(
+  ctx: CanvasRenderingContext2D,
+  L: Layout,
+  name: string | number,
+  at: Point,
+  box: [number, number, number, number],
+): Thing {
+  const [sx, sy] = project(L, at[0], at[1]);
+  return { x0: box[0], x1: box[1], y0: box[2], y1: box[3], rect: spriteRect(name, sx, sy), draw: () => sprite(ctx, name, sx, sy) };
+}
+
+const overlaps = (a: Thing['rect'], b: Thing['rect']) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const behind = (a: Thing, b: Thing) => a.x1 <= b.x0 || a.y1 <= b.y0;
+
+/** Painter's order: back to front, settling overlaps by the ground boxes. */
+function sortThings(things: Thing[]): Thing[] {
+  const n = things.length;
+  const depth = (t: Thing) => t.x0 + t.x1 + t.y0 + t.y1;
+  things.sort((a, b) => depth(a) - depth(b));
+  const after: number[][] = things.map(() => []);
+  const blockers = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const a = things[i], b = things[j];
+      if (!overlaps(a.rect, b.rect)) continue;
+      const ab = behind(a, b), ba = behind(b, a);
+      // Unclear cases keep the rough depth order.
+      const [first, second] = ab && !ba ? [i, j] : ba && !ab ? [j, i] : [i, j];
+      after[first].push(second);
+      blockers[second]++;
     }
-    // Station sign.
-    const route = analysis.routes.find((r) => r.color === st.color);
-    const r = t * 0.17;
-    const sx = px + t * 0.5 + (horiz ? 0 : t * 0.33), sy = py + t * 0.5 + (horiz ? -t * 0.33 : 0);
-    ctx.fillStyle = color;
-    ctx.strokeStyle = route?.connected && !route.conflict ? '#ffffff' : '#263238';
-    ctx.lineWidth = Math.max(1.5, t * 0.04);
-    ctx.beginPath();
-    ctx.arc(sx, sy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.font = `bold ${Math.round(r * 1.25)}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(st.color, sx, sy + r * 0.06);
   }
+  const out: Thing[] = [];
+  const done = new Array(n).fill(false);
+  // Kahn's algorithm, always taking the shallowest ready thing; on a cycle,
+  // fall back to the shallowest remaining one.
+  while (out.length < n) {
+    let pick = -1;
+    for (let i = 0; i < n; i++) if (!done[i] && blockers[i] === 0) { pick = i; break; }
+    if (pick < 0) pick = done.indexOf(false);
+    done[pick] = true;
+    out.push(things[pick]);
+    for (const j of after[pick]) blockers[j]--;
+  }
+  return out;
 }
 
-function drawBreaks(ctx: CanvasRenderingContext2D, breaks: Point[], t: number) {
-  for (const [bx, by] of breaks) {
-    const x = bx * t, y = by * t, r = t * 0.12;
-    ctx.fillStyle = CONFLICT;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = Math.max(1.5, t * 0.035);
-    ctx.lineCap = 'round';
-    const k = r * 0.5;
-    line(ctx, [x - k, y - k], [x + k, y + k]);
-    line(ctx, [x - k, y + k], [x + k, y - k]);
+function sceneryThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: Thing[]) {
+  const { level: lvl, tracks } = s;
+  for (let y = 0; y < lvl.h; y++) {
+    for (let x = 0; x < lvl.w; x++) {
+      const i = y * lvl.w + x;
+      const kind = lvl.terrain[i];
+      // Trees are cleared where track is laid.
+      if (kind === 'T' && !tracks[i]) {
+        const count = 2 + Math.floor(hash(i, 3) * 3);
+        for (let k = 0; k < count; k++) {
+          // Spread the trees over the four quarters of the tile.
+          const q = (k + Math.floor(hash(i, 4) * 4)) % 4;
+          const tx = x + 0.15 + (q & 1) * 0.45 + hash(i, k + 10) * 0.25;
+          const ty = y + 0.15 + (q >> 1) * 0.45 + hash(i, k + 20) * 0.25;
+          const name = TREES[Math.floor(hash(i, k + 30) * TREES.length)];
+          out.push(thing(ctx, L, name, [tx, ty], [tx - 0.1, tx + 0.1, ty - 0.1, ty + 0.1]));
+        }
+      } else if (kind === 'H') {
+        out.push(thing(ctx, L, HOUSES[Math.floor(hash(i, 1) * HOUSES.length)][1], [x, y], [x + 0.1, x + 0.9, y + 0.1, y + 0.9]));
+      }
+    }
+  }
+  // Stations: a building on the far platform and a plain near platform, so
+  // trains standing in the station show between them.
+  for (const st of lvl.stations) {
+    const { x, y } = st;
+    const c = st.color;
+    const t = 5 / 16; // platform depth
+    if (st.axis === 'x') {
+      out.push(thing(ctx, L, `1074/${c}`, [x, y], [x, x + 1, y, y + t]));
+      out.push(thing(ctx, L, `1069/${c}`, [x, y + 11 / 16], [x, x + 1, y + 1 - t, y + 1]));
+    } else {
+      out.push(thing(ctx, L, `1073/${c}`, [x, y], [x, x + t, y, y + 1]));
+      out.push(thing(ctx, L, `1072/${c}`, [x + 11 / 16, y], [x + 1 - t, x + 1, y, y + 1]));
+    }
   }
 }
 
@@ -298,10 +314,21 @@ function polylineSampler(pts: Point[]) {
   return { total, at };
 }
 
-const CAR = 0.52; // car spacing, in tiles
+const CAR = 0.5; // car length in tiles, as in OpenTTD
 const CARS = 3;
 
-function drawTrain(ctx: CanvasRenderingContext2D, path: Point[], color: string, t: number, time: number, seed: number) {
+/**
+ * Sprite view for a heading in game coordinates. OpenTTD's 8 directions run
+ * N, NE, E, SE, S, SW, W, NW; our 4-view sprites repeat after SE.
+ */
+function view(dx: number, dy: number) {
+  // Game (0, -1) is OpenTTD NE; each 45 degrees clockwise is the next direction.
+  const a = Math.atan2(dy, dx); // 0 = game east = OpenTTD SE
+  const dir = (Math.round(a / (Math.PI / 4)) + 3 + 8) % 8;
+  return dir & 3;
+}
+
+function trainThings(ctx: CanvasRenderingContext2D, L: Layout, path: Point[], color: string, time: number, seed: number, out: Thing[]) {
   const { total, at } = polylineSampler(path);
   const len = CAR * CARS;
   const travel = total - len;
@@ -323,49 +350,80 @@ function drawTrain(ctx: CanvasRenderingContext2D, path: Point[], color: string, 
     const [ax, ay] = at(mid - CAR * 0.4);
     const [bx, by] = at(mid + CAR * 0.4);
     const [mx, my] = at(mid);
-    const ang = Math.atan2(by - ay, bx - ax);
     const isLoco = forward ? k === CARS - 1 : k === 0;
-    ctx.save();
-    ctx.translate(mx * t, my * t);
-    ctx.rotate(ang);
-    const w = CAR * 0.86 * t, h = t * 0.26;
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    ctx.fillRect(-w / 2 + t * 0.03, -h / 2 + t * 0.04, w, h);
-    ctx.fillStyle = isLoco ? shade(color, 0.7) : color;
-    ctx.strokeStyle = '#1d1d1d';
-    ctx.lineWidth = Math.max(1, t * 0.025);
+    const name = `${(isLoco ? ENGINE : WAGON) + view(bx - ax, by - ay)}/${color}`;
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    const hx = Math.abs(bx - ax) / len * 0.22 + 0.08, hy = Math.abs(by - ay) / len * 0.22 + 0.08;
+    out.push(thing(ctx, L, name, [mx, my], [mx - hx, mx + hx, my - hy, my + hy]));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Markers drawn over everything.
+
+function drawBadges(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, analysis: Analysis) {
+  for (const st of lvl.stations) {
+    const route = analysis.routes.find((r) => r.color === st.color);
+    const [x, y] = project(L, st.x + 0.5, st.y + 0.5, 34);
+    const r = 7;
+    ctx.fillStyle = COLORS[st.color];
+    ctx.strokeStyle = route?.connected && !route.conflict ? '#ffffff' : '#1b1f23';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(-w / 2, -h / 2, w, h, h * 0.3);
+    ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    if (isLoco) {
-      // Cab windows at the front.
-      ctx.fillStyle = '#f5f5dc';
-      const front = forward ? 1 : -1;
-      ctx.fillRect(front * w * 0.28 - w * 0.08, -h * 0.3, w * 0.16, h * 0.6);
-    } else {
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
-      ctx.fillRect(-w * 0.35, -h * 0.12, w * 0.7, h * 0.24);
-    }
-    ctx.restore();
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${r * 1.3}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(st.color, x, y + 0.5);
+  }
+}
+
+function drawBreaks(ctx: CanvasRenderingContext2D, L: Layout, breaks: Point[]) {
+  for (const [bx, by] of breaks) {
+    const [x, y] = project(L, bx, by, 4);
+    const r = 5.5, k = r * 0.5;
+    ctx.fillStyle = CONFLICT;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x - k, y - k);
+    ctx.lineTo(x + k, y + k);
+    ctx.moveTo(x - k, y + k);
+    ctx.lineTo(x + k, y - k);
+    ctx.stroke();
   }
 }
 
 // ---------------------------------------------------------------------------
 
-export function drawScene(ctx: CanvasRenderingContext2D, size: number, s: Scene) {
-  const t = size / s.level.w;
-  ctx.clearRect(0, 0, size, size);
-  drawTerrain(ctx, s.level, t, s.time);
-  drawTrack(ctx, s, t);
-  drawStations(ctx, s.level, t, s.analysis);
-  drawBreaks(ctx, s.analysis.breaks, t);
+/** Draws the scene; the context must already be scaled to world pixels. */
+export function drawScene(ctx: CanvasRenderingContext2D, s: Scene) {
+  const L = layout(s.level);
+  ctx.clearRect(0, 0, L.width, L.height);
+  if (!atlasReady) return;
+  ctx.imageSmoothingEnabled = false;
+  drawGround(ctx, s, L);
+
+  const things: Thing[] = [];
+  sceneryThings(ctx, s, L, things);
   s.analysis.routes.forEach((r, k) => {
-    if (r.path && !r.conflict) drawTrain(ctx, r.path, COLORS[r.color], t, s.time, k);
+    if (r.path && !r.conflict) trainThings(ctx, L, r.path, r.color, s.time, k, things);
   });
+  for (const t of sortThings(things)) t.draw();
+
+  drawBreaks(ctx, L, s.analysis.breaks);
+  drawBadges(ctx, L, s.level, s.analysis);
   if (s.hover) {
-    ctx.strokeStyle = s.removing ? 'rgba(255,60,60,0.9)' : 'rgba(255,255,255,0.75)';
-    ctx.lineWidth = Math.max(2, t * 0.04);
-    ctx.strokeRect(s.hover.x * t + 1, s.hover.y * t + 1, t - 2, t - 2);
+    diamond(ctx, L, s.hover.x, s.hover.y);
+    ctx.strokeStyle = s.removing ? 'rgba(255,60,60,0.95)' : 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
   }
 }

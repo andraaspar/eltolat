@@ -1,6 +1,6 @@
 import { createEffect, onSettled } from 'solid-js';
 import { buildable, dirBetween, hasPiece, pieceIndex, type Analysis, type Level, type Tracks } from './game/core.ts';
-import { drawScene, type Scene } from './draw.ts';
+import { drawScene, layout, pickTile, type Scene } from './draw.ts';
 
 export type Tool = 'build' | 'remove';
 
@@ -54,29 +54,29 @@ export function Board(props: Props) {
       frame = requestAnimationFrame(loop);
       if (!view) return;
       const dpr = window.devicePixelRatio || 1;
-      const css = canvas.clientWidth;
-      const px = Math.round(css * dpr);
-      if (canvas.width !== px || canvas.height !== px) {
-        canvas.width = px;
-        canvas.height = px;
+      const L = layout(view.level);
+      const scale = (canvas.clientWidth * dpr) / L.width;
+      const w = Math.round(L.width * scale), h = Math.round(L.height * scale);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
       }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
       const removing = drag ? drag.removing : tool === 'remove';
-      drawScene(ctx, css, { ...view, hover, removing, time: (performance.now() - start) / 1000 });
+      drawScene(ctx, { ...view, hover, removing, time: (performance.now() - start) / 1000 });
     };
     loop();
     return () => cancelAnimationFrame(frame);
   });
 
-  const tileAt = (e: PointerEvent): Tile => {
+  /** The tile under the pointer, clamped to the map; `inside` is false off the map. */
+  const tileAt = (e: PointerEvent) => {
     const lvl = view!.level;
+    const L = layout(lvl);
     const r = canvas.getBoundingClientRect();
-    const clamp = (v: number, n: number) => Math.min(n - 1, Math.max(0, Math.floor(v)));
-    return {
-      x: clamp(((e.clientX - r.left) / r.width) * lvl.w, lvl.w),
-      y: clamp(((e.clientY - r.top) / r.height) * lvl.h, lvl.h),
-    };
+    return pickTile(lvl, ((e.clientX - r.left) / r.width) * L.width, ((e.clientY - r.top) / r.height) * L.height);
   };
+  const toTile = (t: { x: number; y: number }): Tile => ({ x: t.x, y: t.y });
 
   const same = (a: Tile, b: Tile) => a.x === b.x && a.y === b.y;
 
@@ -140,8 +140,10 @@ export function Board(props: Props) {
   const onPointerDown = (e: PointerEvent) => {
     if (!view || (e.button !== 0 && e.button !== 2)) return;
     e.preventDefault();
+    const hit = tileAt(e);
+    if (!hit.inside) return;
     canvas.setPointerCapture(e.pointerId);
-    const tile = tileAt(e);
+    const tile = toTile(hit);
     hover = tile;
     drag = { removing: e.button === 2 || tool === 'remove', path: [tile], placed: [], working: view.tracks.slice(), changed: false };
     props.onBegin();
@@ -153,8 +155,9 @@ export function Board(props: Props) {
 
   const onPointerMove = (e: PointerEvent) => {
     if (!view) return;
-    const tile = tileAt(e);
-    hover = tile;
+    const hit = tileAt(e);
+    const tile = toTile(hit);
+    hover = hit.inside || drag ? tile : null;
     if (!drag) return;
     const before = drag.working.join();
     step(drag, tile);
@@ -172,6 +175,7 @@ export function Board(props: Props) {
     <canvas
       ref={canvas}
       class={['board', { removing: props.tool === 'remove' }]}
+      style={{ 'aspect-ratio': `${layout(props.level).width} / ${layout(props.level).height}` }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}

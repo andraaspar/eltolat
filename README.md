@@ -1,6 +1,7 @@
 # Eltolat — rail puzzle
 
-A tiny puzzle game loosely inspired by OpenTTD's train tracks. On an 8×8 map, lay
+A tiny isometric puzzle game loosely inspired by OpenTTD's train tracks, drawn with
+[OpenGFX](https://github.com/OpenTTD/OpenGFX) sprites. On an 8×8 map, lay
 track so that every station is connected to its partner of the same colour,
 within the budget. No depots, no buying trains: once a line is connected, a train
 starts running on it.
@@ -27,12 +28,28 @@ npm install
 npm run dev           # dev server
 npm run build         # type-check and build to dist/
 npm run check-levels  # solve every level and verify the solution (-- -v to print them)
+npm run build-sprites -- <OpenGFX checkout>  # rebuild the sprite atlas
 ```
 
 - `src/game/core.ts`: rules, train reachability, the solver and the random map generator (no DOM)
 - `src/game/levels.ts`: hand-made levels, with the map legend in `parseLevel`
-- `src/draw.ts`: canvas rendering
+- `src/draw.ts`: isometric canvas rendering with OpenGFX sprites
+- `src/assets/opengfx/`: the sprite atlas, made by `tools/build-sprites.ts`, with its licence and credits
 - `src/Board.tsx`, `src/App.tsx`: UI
+
+## Graphics
+
+The terrain, track, station, house, tree and train sprites come from
+[OpenGFX](https://github.com/OpenTTD/OpenGFX), the free base graphics set for
+OpenTTD, © the OpenGFX team, under the GNU GPL version 2 (see
+`src/assets/opengfx/`). To rebuild the atlas:
+
+```sh
+git clone --depth 1 https://github.com/OpenTTD/OpenGFX.git ../OpenGFX
+npm run build-sprites -- ../OpenGFX
+```
+
+Stations and trains are recoloured with OpenTTD's company colour remaps, one per line.
 
 ## Deploying
 

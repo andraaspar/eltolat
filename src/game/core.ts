@@ -18,12 +18,13 @@ export const PIECE_COST = 100;
 /** Clearing a wooded tile, once per tile. */
 export const TREE_COST = 50;
 
+/** Line colours: the middle of OpenTTD's red, blue, yellow, purple and green company colours. */
 export const COLORS: Record<string, string> = {
-  A: '#e53935',
-  B: '#1e88e5',
-  C: '#f9a825',
-  D: '#8e24aa',
-  E: '#00897b',
+  A: '#e00000',
+  B: '#3890e8',
+  C: '#e8b810',
+  D: '#7858e0',
+  E: '#5c9c34',
 };
 
 export type Vec = readonly [number, number];

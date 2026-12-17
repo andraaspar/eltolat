@@ -252,6 +252,11 @@ export function App() {
               </li>
             </ul>
           </details>
+
+          <p class="credits">
+            Graphics from <a href="https://github.com/OpenTTD/OpenGFX">OpenGFX</a>, the free graphics set for OpenTTD, by the{' '}
+            <a href="opengfx/README.md">OpenGFX team</a>, under the <a href="opengfx/LICENSE">GPL-2.0</a>.
+          </p>
         </aside>
       </main>
     </div>
