@@ -36,6 +36,8 @@ npm run check-levels  # solve every level and verify the solution (-- -v to prin
 
 ## Deploying
 
-`.github/workflows/deploy.yml` builds and publishes to GitHub Pages on every push
-to `main`. In the repository settings, under Pages, set the source to
-"GitHub Actions" once.
+```sh
+npm run deploy  # build, then push dist/ to the gh-pages branch
+```
+
+The site is served from the `gh-pages` branch at https://andraaspar.github.io/eltolat/
