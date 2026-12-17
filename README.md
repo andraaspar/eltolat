@@ -8,7 +8,10 @@ starts running on it.
 
 ## Rules
 
-- Drag across tiles to lay track. Right-drag (or the Remove tool) clears tiles. `Z` undoes.
+- Pick a direction (`-` `\` `|` `/`, or keys 1–4) and tap a tile to lay that piece;
+  tap it again to take it up. `|` and `-` are corner diagonals: the half of the
+  tile you tap picks which one. 🧹 (or right-click) clears a tile. `Z` undoes.
+- Pinch or scroll to zoom the map, drag to move it.
 - Each tile holds OpenTTD-style track pieces: two straights and four corner
   diagonals. A tile can hold several pieces: crossings, junctions, or two
   diagonals on opposite corners.

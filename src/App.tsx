@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import { analyze, COLORS, parseLevel, PIECE_COST, randomLevel, solve, TREE_COST, type Level, type Solution, type Tracks } from './game/core.ts';
 import { LEVELS } from './game/levels.ts';
 import { Board, type Tool } from './Board.tsx';
+import { HEADINGS, type Heading } from './draw.ts';
 
 type GameRef = { kind: 'level'; index: number } | { kind: 'random'; seed: number };
 
@@ -37,6 +38,28 @@ const hashFor = (ref: GameRef) => (ref.kind === 'random' ? `#/random/${ref.seed}
 const newSeed = () => Math.floor(Math.random() * 1_000_000);
 const money = (n: number) => `$${n.toLocaleString('en-US')}`;
 
+// Edge midpoints of a tile diamond in the 32x20 icon: game N, E, S and W edges.
+const ICON_MID = { n: [23, 6.5], e: [23, 13.5], s: [9, 13.5], w: [9, 6.5] } as const;
+type Edge = keyof typeof ICON_MID;
+/** The rail pieces each heading can lay, as icon lines. */
+const ICON_LINES: Record<Heading, (readonly [Edge, Edge])[]> = {
+  '-': [['w', 'n'], ['s', 'e']],
+  '\\': [['w', 'e']],
+  '|': [['n', 'e'], ['w', 's']],
+  '/': [['n', 's']],
+};
+
+function HeadingIcon(props: { heading: Heading }) {
+  return (
+    <svg class="heading-icon" viewBox="0 0 32 20" aria-hidden="true">
+      <path d="M16 3 L30 10 L16 17 L2 10 Z" class="tile" />
+      <For each={ICON_LINES[props.heading]}>
+        {(l) => <line x1={ICON_MID[l[0]][0]} y1={ICON_MID[l[0]][1]} x2={ICON_MID[l[1]][0]} y2={ICON_MID[l[1]][1]} />}
+      </For>
+    </svg>
+  );
+}
+
 const PROGRESS_KEY = 'eltolat.progress';
 function loadProgress(): Record<string, number> {
   try {
@@ -52,7 +75,7 @@ export function App() {
   // Both reset whenever the level changes.
   const [tracks, setTracks] = createSignal<Tracks>(() => new Uint8Array(game().level.w * game().level.h));
   const [history, setHistory] = createSignal<Tracks[]>(() => (game(), []));
-  const [tool, setTool] = createSignal<Tool>('build');
+  const [tool, setTool] = createSignal<Tool>('-');
   const [progress, setProgress] = createSignal(loadProgress());
   const analysis = createMemo(() => analyze(game().level, tracks(), game().budget));
 
@@ -114,7 +137,8 @@ export function App() {
       if (k === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
-      } else if (k === 'b') setTool('build');
+      } else if (k >= '1' && k <= '4') setTool(HEADINGS[Number(k) - 1]);
+      else if ((HEADINGS as readonly string[]).includes(e.key)) setTool(e.key as Heading);
       else if (k === 'r' || k === 'e') setTool('remove');
     };
     window.addEventListener('hashchange', onHash);
@@ -144,12 +168,35 @@ export function App() {
             tracks={tracks()}
             analysis={analysis()}
             tool={tool()}
-            onBegin={remember}
-            onChange={setTracks}
-            onEnd={(changed) => {
-              if (!changed) setHistory((h) => h.slice(0, -1));
+            onEdit={(t) => {
+              remember();
+              setTracks(t);
             }}
           />
+          <div class="headings" role="toolbar" aria-label="Track direction">
+            <For each={HEADINGS}>
+              {(h, i) => (
+                <button
+                  class={{ active: tool() === h }}
+                  onClick={() => setTool(h)}
+                  title={`Lay ${h} track (${i() + 1})`}
+                  aria-label={`Lay ${h} track`}
+                  aria-pressed={tool() === h ? 'true' : 'false'}
+                >
+                  <HeadingIcon heading={h} />
+                </button>
+              )}
+            </For>
+            <button
+              class={['remove', { active: tool() === 'remove' }]}
+              onClick={() => setTool('remove')}
+              title="Clear a tile (R, or right-click)"
+              aria-label="Clear a tile"
+              aria-pressed={tool() === 'remove' ? 'true' : 'false'}
+            >
+              🧹
+            </button>
+          </div>
         </div>
 
         <aside>
@@ -222,12 +269,6 @@ export function App() {
           </section>
 
           <div class="tools">
-            <button class={{ active: tool() === 'build' }} onClick={() => setTool('build')} title="Build (B)">
-              🛤️ Build
-            </button>
-            <button class={{ active: tool() === 'remove' }} onClick={() => setTool('remove')} title="Remove (R, or right-drag)">
-              🧹 Remove
-            </button>
             <button onClick={undo} disabled={history().length === 0} title="Undo (Z)">
               ↶ Undo
             </button>
@@ -242,8 +283,10 @@ export function App() {
             <ul>
               <li>Connect each station to the other station of the same colour.</li>
               <li>
-                <b>Drag</b> across tiles to lay track. Right-drag, or use Remove, to clear tiles.
+                Pick a direction under the map, then <b>tap</b> a tile to lay track. Tap the same piece again to take it up. For{' '}
+                <b>|</b> and <b>-</b>, tap the half of the tile the piece should go on. 🧹 clears a whole tile.
               </li>
+              <li>Pinch or scroll to zoom the map; drag to move it.</li>
               <li>Trains enter and leave a station along its platform, from either end.</li>
               <li>Trains cannot turn more than 45° from one piece to the next. A red ✕ marks a joint no train can pass.</li>
               <li>Lines of different colours must never join. Straights can cross, and two diagonals can share opposite corners of a tile.</li>

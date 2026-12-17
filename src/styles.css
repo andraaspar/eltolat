@@ -267,3 +267,60 @@ button.primary {
     min-width: 0;
   }
 }
+
+.board-frame {
+  position: relative;
+}
+
+.board.zoomed {
+  cursor: grab;
+}
+
+.fit {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  font-size: 1.2rem;
+  background: rgba(42, 48, 54, 0.85);
+}
+
+.headings {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  justify-content: center;
+}
+
+.headings button {
+  flex: 0 1 64px;
+  height: 48px;
+  padding: 4px;
+  display: grid;
+  place-items: center;
+  font-size: 1.3rem;
+}
+
+.heading-icon {
+  width: 100%;
+  max-width: 48px;
+  height: 100%;
+}
+
+.heading-icon .tile {
+  fill: #3e5a2e;
+  stroke: #6b7783;
+  stroke-width: 0.75;
+}
+
+.heading-icon line {
+  stroke: #e8ecef;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.headings button.active .heading-icon line {
+  stroke: var(--accent);
+}

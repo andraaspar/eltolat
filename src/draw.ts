@@ -9,12 +9,23 @@ import { COLORS, MID, PIECES, hasPiece, type Analysis, type Dir, type Level, typ
 import atlasUrl from './assets/opengfx/sprites.png';
 import atlasData from './assets/opengfx/sprites.json';
 
+/** A rail direction as it looks on screen. */
+export type Heading = '-' | '\\' | '|' | '/';
+export const HEADINGS: readonly Heading[] = ['-', '\\', '|', '/'];
+
+export interface Hover {
+  x: number;
+  y: number;
+  /** The piece a tap would lay or take up, or -1 for the whole tile. */
+  piece: number;
+  removing: boolean;
+}
+
 export interface Scene {
   level: Level;
   tracks: Tracks;
   analysis: Analysis;
-  hover: { x: number; y: number } | null;
-  removing: boolean;
+  hover: Hover | null;
   /** Seconds since start, for animation. */
   time: number;
 }
@@ -51,14 +62,43 @@ function project(L: Layout, fx: number, fy: number, z = 0): Point {
   return [L.ox + ((fx - fy) * TILE_W) / 2, L.oy + ((fx + fy) * TILE_H) / 2 - z];
 }
 
-/** The tile under a screen point, or null when it is off the map. */
-export function pickTile(lvl: Level, sx: number, sy: number): { x: number; y: number; inside: boolean } {
+export interface Pick {
+  x: number;
+  y: number;
+  /** Where in the tile, 0..1 along game x and game y. */
+  u: number;
+  v: number;
+  inside: boolean;
+}
+
+/** The tile under a screen point (in world pixels), clamped to the map. */
+export function pickTile(lvl: Level, sx: number, sy: number): Pick {
   const L = layout(lvl);
   const a = (sx - L.ox) / (TILE_W / 2), b = (sy - L.oy) / (TILE_H / 2);
   const fx = (a + b) / 2, fy = (b - a) / 2;
   const clamp = (v: number, n: number) => Math.min(n - 1, Math.max(0, Math.floor(v)));
   const inside = fx >= 0 && fy >= 0 && fx < lvl.w && fy < lvl.h;
-  return { x: clamp(fx, lvl.w), y: clamp(fy, lvl.h), inside };
+  const x = clamp(fx, lvl.w), y = clamp(fy, lvl.h);
+  return { x, y, u: fx - x, v: fy - y, inside };
+}
+
+/**
+ * The piece of a heading that a tap at (u, v) in a tile means. Straights fill
+ * the tile; '|' and '-' are corner diagonals, so the half of the tile tapped
+ * picks which one: game N-S runs '/' on screen, E-W '\', N-E and S-W are the
+ * right and left '|', W-N and E-S the top and bottom '-'.
+ */
+export function headingPiece(h: Heading, u: number, v: number): number {
+  switch (h) {
+    case '/':
+      return 0;
+    case '\\':
+      return 1;
+    case '|':
+      return u > v ? 2 : 4;
+    case '-':
+      return u + v < 1 ? 5 : 3;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -420,10 +460,27 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene) {
 
   drawBreaks(ctx, L, s.analysis.breaks);
   drawBadges(ctx, L, s.level, s.analysis);
-  if (s.hover) {
-    diamond(ctx, L, s.hover.x, s.hover.y);
-    ctx.strokeStyle = s.removing ? 'rgba(255,60,60,0.95)' : 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  }
+  if (s.hover) drawHover(ctx, L, s.hover);
+}
+
+function drawHover(ctx: CanvasRenderingContext2D, L: Layout, h: Hover) {
+  const color = h.removing ? 'rgba(255,60,60,0.95)' : 'rgba(255,255,255,0.9)';
+  diamond(ctx, L, h.x, h.y);
+  ctx.strokeStyle = h.piece >= 0 ? (h.removing ? 'rgba(255,60,60,0.5)' : 'rgba(255,255,255,0.4)') : color;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  if (h.piece < 0) return;
+  // The piece a tap would lay (white) or take up (red).
+  ctx.save();
+  diamond(ctx, L, h.x, h.y);
+  ctx.clip();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.setLineDash(h.removing ? [3, 4] : []);
+  ctx.beginPath();
+  ctx.moveTo(...project(L, ...edgeMid(h.x, h.y, PIECES[h.piece][0])));
+  ctx.lineTo(...project(L, ...edgeMid(h.x, h.y, PIECES[h.piece][1])));
+  ctx.stroke();
+  ctx.restore();
 }
