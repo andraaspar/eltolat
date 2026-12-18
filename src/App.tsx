@@ -301,7 +301,7 @@ export function App() {
         <button
           class={['round', 'scenery', { off: !scenery().buildings }]}
           onClick={() => toggleScenery('buildings')}
-          title={scenery().buildings ? 'Lower houses to their walls (B)' : 'Show houses (B)'}
+          title={scenery().buildings ? 'Lower houses to their foundations (B)' : 'Show houses (B)'}
           aria-label="Show houses"
           aria-pressed={scenery().buildings ? 'true' : 'false'}
         >
@@ -542,7 +542,7 @@ export function App() {
             </li>
             <li>Pinch or scroll to zoom the map; drag to move it.</li>
             <li>
-              The tree and house buttons (keys <b>T</b> and <b>B</b>) cut trees down to stumps and houses down to low walls, to see the track behind them. Tap
+              The tree and house buttons (keys <b>T</b> and <b>B</b>) cut trees down to stumps and houses down to their foundations, to see the track behind them. Tap
               again to bring them back.
             </li>
             <li>Trains cannot turn more than 45° from one piece to the next. A red ✕ marks a joint no train can pass.</li>

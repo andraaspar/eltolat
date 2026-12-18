@@ -23,7 +23,7 @@ interface Props {
   /** The land is cut away down to this height, showing the tunnels at it; null shows the whole surface. */
   cut: number | null;
   tool: Tool;
-  /** Show trees in full (else stumps) and houses in full (else low walls). */
+  /** Show trees in full (else stumps) and houses in full (else their foundations). */
   trees: boolean;
   buildings: boolean;
   /** A tap changed the track or the ground. */

@@ -116,17 +116,30 @@ const PLAIN: Def[] = [
   [1593, tree('tree_wide_03_conifer'), 150, 0, 45, 80, -24, -73],
   [1607, tree('tree_wide_05_leaf'), 150, 0, 45, 80, -24, -73],
   [1621, tree('tree_wide_07_leaf'), 150, 0, 45, 80, -24, -73],
-  // Small houses: yard, then the house on it.
-  [1487, HOUSES, 82, 3288, 64, 35, -31, -4],
-  [1488, HOUSES, 226, 3288, 26, 28, -18, -5],
-  [1489, HOUSES, 322, 3336, 64, 35, -31, -4],
-  [1490, HOUSES, 466, 3336, 26, 28, -8, -4],
-  [1491, HOUSES, 434, 2904, 64, 35, -31, -4],
-  [1492, HOUSES, 754, 2904, 30, 29, -17, -6],
-  [1493, HOUSES, 258, 3480, 64, 35, -31, -4],
-  [1494, HOUSES, 434, 3480, 28, 27, -14, -7],
-  [1495, HOUSES, 386, 3624, 64, 35, -31, -4],
-  [1496, HOUSES, 626, 3624, 26, 29, -14, -10],
+  // Houses, as OpenTTD builds them: the yard and house when finished, and the
+  // first stage of building them (a foundation), shown when houses are lowered.
+  [1444, HOUSES, 258, 3000, 26, 29, -14, -5],
+  [1446, HOUSES, 322, 3000, 26, 29, -14, -5],
+  [1447, HOUSES, 82, 3000, 64, 35, -31, -4],
+  [1497, 'sprites/png/houses/base-1497.png', 2, 88, 64, 31, -31, 0],
+  [1499, 'sprites/png/houses/base-1499.png', 2, 88, 64, 31, -31, 0],
+  [1500, 'sprites/png/houses/base-1500.png', 2, 19, 64, 100, -31, -69],
+  [1501, HOUSES, 274, 3192, 64, 35, -31, -4],
+  [1502, HOUSES, 514, 3192, 38, 24, -16, -1],
+  [1505, HOUSES, 434, 3192, 64, 35, -31, -4],
+  [1506, HOUSES, 610, 3192, 38, 24, -16, -1],
+  [1507, HOUSES, 226, 3768, 64, 35, -31, -4],
+  [1508, HOUSES, 466, 3768, 36, 28, -18, -8],
+  [1511, HOUSES, 386, 3768, 64, 35, -31, -4],
+  [1512, HOUSES, 562, 3768, 36, 28, -18, -8],
+  [1513, HOUSES, 706, 3816, 64, 35, -31, -4],
+  [1514, HOUSES, 306, 3864, 32, 27, -12, -9],
+  [1517, HOUSES, 82, 3864, 64, 35, -31, -4],
+  [1518, HOUSES, 402, 3864, 32, 27, -12, -9],
+  [1570, HOUSES, 194, 2696, 64, 35, -31, -4],
+  [1571, HOUSES, 578, 2696, 32, 27, -17, -11],
+  [1574, HOUSES, 354, 2696, 64, 35, -31, -4],
+  [1575, HOUSES, 674, 2696, 32, 27, -17, -11],
 ];
 
 /**
@@ -188,6 +201,17 @@ const BARE_LAND = new Map([
 /** Flat rail along game Y and X, to recolour. */
 const ON_BARE_LAND = [1011, 1012];
 
+// The wooden sleepers of track sprites (palette 0x46..0x71, darkest first),
+// recoloured in each line's colour to show which trains use a piece. The
+// colours are taken from the line's company colour ramp, a little lighter
+// than the sleepers so they stand out; green one step lighter still, off the grass.
+const SLEEPERS = [0x46, 0x68, 0x69, 0x47, 0x70, 0x71];
+const SLEEPER_RAMP = [2, 2, 3, 4, 5, 6];
+const sleeperRemap = (color: string) =>
+  new Map(SLEEPERS.map((from, k) => [from, REMAPS[color][Math.min(7, SLEEPER_RAMP[k] + (color === 'E' ? 1 : 0))]]));
+/** Sprites with track on them: rails, track on slopes, junction ground, and the back of tunnel entrances. */
+const WITH_SLEEPERS = [...Array.from({ length: 1036 - 1005 + 1 }, (_, k) => 1005 + k), 2365, 2367, 2369, 2371];
+
 // Water: palette 0xD9..0xDD, cycled for a gentle shimmer.
 const WATER: Def = [4061, 'sprites/png/terrain/waterfeatures/seashore_temperate.gimp.png', 1, 1, 64, 31, -31, 0];
 const WATER_RAMP = [0xd9, 0xda, 0xdb, 0xdc, 0xdd];
@@ -246,6 +270,12 @@ for (const [color, ramp] of Object.entries(REMAPS)) {
   for (const def of COMPANY) sprites.push(cut(def, `${def[0]}/${color}`, remap));
 }
 for (const n of ON_BARE_LAND) sprites.push(cut(PLAIN.find((d) => d[0] === n)!, `${n}/bare`, BARE_LAND));
+for (const color of Object.keys(REMAPS)) {
+  const remap = sleeperRemap(color);
+  for (const n of WITH_SLEEPERS) sprites.push(cut(PLAIN.find((d) => d[0] === n)!, `${n}/${color}`, remap));
+  // Sleeper and bare land indices don't overlap, so one map does both.
+  for (const n of ON_BARE_LAND) sprites.push(cut(PLAIN.find((d) => d[0] === n)!, `${n}/bare/${color}`, new Map([...BARE_LAND, ...remap])));
+}
 for (let f = 0; f < WATER_RAMP.length; f++) {
   const remap = new Map(WATER_RAMP.map((from, k) => [from, WATER_RAMP[(k + f) % WATER_RAMP.length]]));
   sprites.push(cut(WATER, `${WATER[0]}/${f}`, remap));
@@ -294,7 +324,7 @@ writeFileSync(
 
 \`sprites.png\` holds sprites cut from [OpenGFX](https://github.com/OpenTTD/OpenGFX),
 the free base graphics set for OpenTTD, by \`tools/build-sprites.ts\`. Some are
-recoloured (train company colours, water shimmer); nothing else is
+recoloured (train company colours, sleepers in line colours, water shimmer); nothing else is
 changed. \`sprites.json\` gives each sprite's rectangle in the atlas and its
 offset, keyed by its OpenGFX sprite number; foundations from OpenGFX's extra
 set, which have no base sprite number, are named in \`tools/build-sprites.ts\`.

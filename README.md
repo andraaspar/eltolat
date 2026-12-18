@@ -34,7 +34,10 @@ beyond the map and leaving again.
   Tunnels can be taken up from the cut view too.
 - Pinch or scroll to zoom the map, drag to move it.
 - The tree and house buttons (keys T and B) cut trees down to stumps and houses
-  down to low walls, to see the track behind them; tap again to bring them back.
+  down to their foundations, to see the track behind them; tap again to bring
+  them back.
+- Track that trains run on has its sleepers in the colour of their line. Where
+  lines of different colours join, the sleepers take each colour in turn.
 - Each tile holds OpenTTD-style track pieces: two straights and four corner
   diagonals. A tile can hold several pieces: crossings, junctions, or two
   diagonals on opposite corners.
@@ -84,7 +87,8 @@ git clone --depth 1 https://github.com/OpenTTD/OpenGFX.git ../OpenGFX
 npm run build-sprites -- ../OpenGFX
 ```
 
-Trains are recoloured with OpenTTD's company colour remaps, one per line.
+Trains, and the sleepers of the track they run on, are recoloured with
+OpenTTD's company colour remaps, one per line.
 
 The button icons are single-colour SVG line drawings in `src/Icons.tsx`,
 drawn in the button's text colour.
