@@ -69,10 +69,8 @@ export const FOUNDATION_COST = 50;
 export const TERRAFORM_COST = 50;
 /** Each tile of a tunnel, both entrances included. */
 export const TUNNEL_COST = 150;
-/** A bridge's heads: their track and foundations. The bridge's tiles add to it; see bridgeShape. */
-export const BRIDGE_COST = 400;
-/** Each tile of a bridge between its heads, trees under it cleared. */
-export const BRIDGE_SPAN_COST = 100;
+/** Each tile of a bridge, its heads included, with their track and foundations and the trees under it cleared. See bridgeShape. */
+export const BRIDGE_TILE_COST = 200;
 /** Each step of height between the deck and the land under it, on each tile between the heads. */
 export const BRIDGE_DEPTH_COST = 50;
 /** Each tile of a bridge between its heads that is over water, on top of the rest. */
@@ -456,10 +454,10 @@ export function bridgeHead(lvl: { w: number }, H: Heights, i: number, d: Dir): B
 
 /**
  * OpenTTD's CmdBuildBridge, as far as the land goes: the bridge with heads on
- * tiles i and j, or why there can't be one there. It costs BRIDGE_COST, plus
- * for each tile between the heads BRIDGE_SPAN_COST, BRIDGE_DEPTH_COST for
- * each step the deck is above the lowest corner of the land there, and
- * BRIDGE_WATER_COST more if that tile is water.
+ * tiles i and j, or why there can't be one there. It costs BRIDGE_TILE_COST
+ * for each of its tiles, heads included, and on each tile between the heads
+ * BRIDGE_DEPTH_COST for each step the deck is above the lowest corner of the
+ * land there and BRIDGE_WATER_COST more if that tile is water.
  */
 export function bridgeShape(lvl: Level, H: Heights, i: number, j: number): Bridge | string {
   if (i === j) return 'Can’t start and end in the same spot.';
@@ -475,13 +473,13 @@ export function bridgeShape(lvl: Level, H: Heights, i: number, j: number): Bridg
   if (za !== zb) return 'Bridge heads not at the same level.';
   if (!ha || !hb) return 'Land sloped in wrong direction.';
   const tiles = Array.from({ length: length + 2 }, (_, k) => (ay + DY[dir] * k) * lvl.w + ax + DX[dir] * k);
-  let cost = BRIDGE_COST;
+  let cost = tiles.length * BRIDGE_TILE_COST;
   for (const k of tiles.slice(1, -1)) {
     const x = k % lvl.w, y = Math.floor(k / lvl.w);
     if (Math.max(...tileCorners(H, lvl.w, x, y)) > za) return 'Bridge is too low for the terrain.';
     const ground = tileSlope(H, lvl.w, x, y).z;
     if (za >= ground + MAX_BRIDGE_HEIGHT) return 'Bridge is too high for this terrain.';
-    cost += BRIDGE_SPAN_COST + (za + 1 - ground) * BRIDGE_DEPTH_COST + (lvl.terrain[k] === '~' ? BRIDGE_WATER_COST : 0);
+    cost += (za + 1 - ground) * BRIDGE_DEPTH_COST + (lvl.terrain[k] === '~' ? BRIDGE_WATER_COST : 0);
   }
   return { kind: 'bridge', a, b, look: bridgeLook(length), dir, z: za + 1, tiles, length, cost, heads: [ha, hb] };
 }

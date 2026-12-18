@@ -83,11 +83,11 @@ beyond the map and leaving again.
   other out.
 - Each piece costs $100, plus $50 per wooded tile, $50 per tile on a foundation,
   $50 per step a corner of land is moved, and $150 per tile of tunnel, both
-  entrances included. A bridge costs $400 for its heads, their track and
-  foundations included, plus $100 for each tile between them and $50 for each
-  step the deck is above the lowest corner of the land on each of those tiles,
-  and $100 more for each of those tiles that is water; the trees under it are
-  cleared for free. The budget is the cost of the solver's own solution,
+  entrances included. A bridge costs $200 for each of its tiles, its heads
+  included, with no base price: their track and foundations and clearing the
+  trees under it are included. On each tile between the heads it costs $50
+  more for each step the deck is above the lowest corner of the land there,
+  and $100 more if that tile is water. The budget is the cost of the solver's own solution,
   which never terraforms, so it can sometimes be beaten.
 
 ## Development

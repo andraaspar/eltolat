@@ -1,9 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import {
   analyze,
-  BRIDGE_COST,
   BRIDGE_DEPTH_COST,
-  BRIDGE_SPAN_COST,
+  BRIDGE_TILE_COST,
   BRIDGE_WATER_COST,
   bridgeMask,
   bridgeShape,
@@ -615,9 +614,9 @@ export function App() {
             <li>
               Each piece costs {money(PIECE_COST)}; building in woods costs {money(TREE_COST)} extra per tile, a foundation {money(FOUNDATION_COST)}{' '}
               per tile, moving a corner of land {money(TERRAFORM_COST)} a step, and a tunnel {money(TUNNEL_COST)} for every tile of it, both
-              entrances included. A bridge costs {money(BRIDGE_COST)} for its ends, plus{' '}
-              {money(BRIDGE_SPAN_COST)} for each tile between them and {money(BRIDGE_DEPTH_COST)} for each step of height between the deck and the
-              land under it on each of those tiles; each tile over water costs {money(BRIDGE_WATER_COST)} more. Stay within budget.
+              entrances included. A bridge costs {money(BRIDGE_TILE_COST)} for each of its tiles, both ends
+              included, plus {money(BRIDGE_DEPTH_COST)} for each step of height between the deck and the land under it on each tile between the
+              ends; each tile over water costs {money(BRIDGE_WATER_COST)} more. Stay within budget.
             </li>
           </ul>
         </details>
