@@ -1,16 +1,18 @@
 import { createEffect, createSignal, onSettled, Show } from 'solid-js';
-import { buildable, hasPiece, type Analysis, type Level, type Tracks } from './game/core.ts';
+import { buildable, buildProblem, hasPiece, terraform, type Analysis, type Level, type State } from './game/core.ts';
 import { drawScene, headingPiece, layout, pickTile, type Heading, type Hover, type Pick, type Scene } from './draw.ts';
 
-export type Tool = Heading | 'remove';
+export type Tool = Heading | 'remove' | 'raise' | 'lower';
 
 interface Props {
   level: Level;
-  tracks: Tracks;
+  state: State;
   analysis: Analysis;
   tool: Tool;
-  /** A tap changed the track. */
-  onEdit: (tracks: Tracks) => void;
+  /** A tap changed the track or the ground. */
+  onEdit: (state: State) => void;
+  /** A tap asked for something the rules don't allow. */
+  onProblem: (message: string) => void;
 }
 
 /** Pointer travel, in CSS pixels, past which a press is a pan, not a tap. */
@@ -30,14 +32,20 @@ type Gesture =
   | { kind: 'pinch'; d0: number; z0: number; anchor: Pt }
   | null;
 
-/** What a tap at `hit` does with `tool`: the piece to toggle, or -1 to clear the tile. */
-function tapAction(level: Level, tracks: Tracks, hit: Pick, tool: Tool, button: number): Hover | null {
+/** What a tap at `hit` does with `tool`: a piece to toggle, a tile to clear or a corner to move. */
+function tapAction(level: Level, state: State, hit: Pick, tool: Tool, button: number): Hover | null {
   if (!hit.inside) return null;
+  if (tool === 'raise' || tool === 'lower') {
+    // The corner of the tile nearest the pointer; right-click does the opposite.
+    const up = (tool === 'raise') !== (button === 2);
+    return { kind: 'corner', cx: hit.x + (hit.u >= 0.5 ? 1 : 0), cy: hit.y + (hit.v >= 0.5 ? 1 : 0), dir: up ? 1 : -1 };
+  }
   const i = hit.y * level.w + hit.x;
   if (!buildable(level, i)) return null;
-  if (tool === 'remove' || button === 2) return tracks[i] ? { x: hit.x, y: hit.y, piece: -1, removing: true } : null;
+  if (tool === 'remove' || button === 2) return state.tracks[i] ? { kind: 'tile', x: hit.x, y: hit.y } : null;
   const piece = headingPiece(tool, hit.u, hit.v);
-  return { x: hit.x, y: hit.y, piece, removing: hasPiece(tracks[i], piece) };
+  const removing = hasPiece(state.tracks[i], piece);
+  return { kind: 'piece', x: hit.x, y: hit.y, piece, removing, problem: removing ? null : buildProblem(level, state, i, piece) };
 }
 
 /** Margins, in CSS pixels, that the floating buttons cover: the map is fitted inside them. */
@@ -59,7 +67,7 @@ export function Board(props: Props) {
   // Latest props for the animation loop and handlers, which run outside Solid's tracking.
   let view: Omit<Scene, 'hover' | 'time'> | null = null;
   let tool: Tool = '-';
-  let mouse: { pick: Pick; button: number } | null = null;
+  let mouse: { client: Pt; button: number } | null = null;
   /** Camera: zoom 1 fits the whole map; c is the world point at the centre of the free area. */
   let zoom = 1;
   let c: Pt = { x: 0, y: 0 };
@@ -108,10 +116,10 @@ export function Board(props: Props) {
   };
 
   createEffect(
-    () => ({ level: props.level, tracks: props.tracks, analysis: props.analysis, tool: props.tool }),
+    () => ({ level: props.level, state: props.state, analysis: props.analysis, tool: props.tool }),
     (v) => {
       const newLevel = view?.level !== v.level;
-      view = { level: v.level, tracks: v.tracks, analysis: v.analysis };
+      view = { level: v.level, state: v.state, analysis: v.analysis };
       tool = v.tool;
       if (newLevel) resetCamera();
     },
@@ -137,7 +145,7 @@ export function Board(props: Props) {
   };
   const pickAt = (p: Pt) => {
     const w = toWorld(p);
-    return pickTile(view!.level, w.x, w.y);
+    return pickTile(view!.level, view!.state, w.x, w.y);
   };
 
   onSettled(() => {
@@ -158,7 +166,8 @@ export function Board(props: Props) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, w, h);
       ctx.setTransform(k, 0, 0, k, F.cx * dpr - c.x * k, F.cy * dpr - c.y * k);
-      const hover = mouse && !gesture ? tapAction(view.level, view.tracks, mouse.pick, tool, mouse.button) : null;
+      // Pick again each frame: the ground under the pointer may have moved.
+      const hover = mouse && !gesture ? tapAction(view.level, view.state, pickAt(mouse.client), tool, mouse.button) : null;
       drawScene(ctx, { ...view, hover, time: (performance.now() - start) / 1000 });
     };
     loop();
@@ -210,13 +219,24 @@ export function Board(props: Props) {
 
   function tap(p: Pt, button: number) {
     if (!view) return;
-    const act = tapAction(view.level, view.tracks, pickAt(p), tool, button);
+    const { level, state } = view;
+    const act = tapAction(level, state, pickAt(p), tool, button);
     if (!act) return;
-    const next = view.tracks.slice();
-    const i = act.y * view.level.w + act.x;
-    if (act.piece < 0) next[i] = 0;
-    else next[i] ^= 1 << act.piece;
-    props.onEdit(next);
+    if (act.kind === 'corner') {
+      const r = terraform(level, state, act.cx, act.cy, act.dir);
+      if (typeof r === 'string') props.onProblem(r);
+      else props.onEdit(r);
+      return;
+    }
+    if (act.kind === 'piece' && act.problem) {
+      props.onProblem(act.problem);
+      return;
+    }
+    const tracks = state.tracks.slice();
+    const i = act.y * level.w + act.x;
+    if (act.kind === 'tile') tracks[i] = 0;
+    else tracks[i] ^= 1 << act.piece;
+    props.onEdit({ tracks, heights: state.heights });
   }
 
   const onPointerDown = (e: PointerEvent) => {
@@ -235,7 +255,7 @@ export function Board(props: Props) {
   const onPointerMove = (e: PointerEvent) => {
     if (!view) return;
     const p = { x: e.clientX, y: e.clientY };
-    if (e.pointerType === 'mouse') mouse = { pick: pickAt(p), button: e.buttons & 2 ? 2 : 0 };
+    if (e.pointerType === 'mouse') mouse = { client: p, button: e.buttons & 2 ? 2 : 0 };
     if (!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, p);
     if (gesture?.kind === 'press' && gesture.id === e.pointerId) {
@@ -268,7 +288,7 @@ export function Board(props: Props) {
     <div class="board-frame">
       <canvas
         ref={canvas}
-        class={['board', { removing: props.tool === 'remove', zoomed: zoomed() }]}
+        class={['board', { removing: props.tool === 'remove', terraforming: props.tool === 'raise' || props.tool === 'lower', zoomed: zoomed() }]}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

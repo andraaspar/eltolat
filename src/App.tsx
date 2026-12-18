@@ -1,5 +1,18 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
-import { analyze, COLORS, parseLevel, PIECE_COST, randomLevel, solve, TREE_COST, type Level, type Solution, type Tracks } from './game/core.ts';
+import {
+  analyze,
+  COLORS,
+  FOUNDATION_COST,
+  parseLevel,
+  PIECE_COST,
+  randomLevel,
+  solve,
+  TERRAFORM_COST,
+  TREE_COST,
+  type Level,
+  type Solution,
+  type State,
+} from './game/core.ts';
 import { LEVELS } from './game/levels.ts';
 import { Board, type Tool } from './Board.tsx';
 import { HEADINGS, type Heading } from './draw.ts';
@@ -49,6 +62,17 @@ const ICON_LINES: Record<Heading, (readonly [Edge, Edge])[]> = {
   '/': [['n', 's']],
 };
 
+/** A tile with its top corner pulled up or pushed down. */
+function TerraformIcon(props: { up: boolean }) {
+  const top = props.up ? 0 : 9;
+  return (
+    <svg class="heading-icon" viewBox="0 0 32 20" aria-hidden="true">
+      <path d={`M16 ${top} L30 10 L16 17 L2 10 Z`} class="tile" />
+      <path d={props.up ? 'M16 1 L16 12 M12 5 L16 1 L20 5' : 'M16 1 L16 12 M12 8 L16 12 L20 8'} class="arrow" />
+    </svg>
+  );
+}
+
 function HeadingIcon(props: { heading: Heading }) {
   return (
     <svg class="heading-icon" viewBox="0 0 32 20" aria-hidden="true">
@@ -83,15 +107,16 @@ export function App() {
   const [ref, setRef] = createSignal<GameRef>(parseHash());
   const game = createMemo(() => loadGame(ref()));
   // Both reset whenever the level changes.
-  const [tracks, setTracks] = createSignal<Tracks>(() => new Uint8Array(game().level.w * game().level.h));
-  const [history, setHistory] = createSignal<Tracks[]>(() => (game(), []));
+  const fresh = (lvl: Level): State => ({ tracks: new Uint8Array(lvl.w * lvl.h), heights: lvl.heights.slice() });
+  const [state, setState] = createSignal<State>(() => fresh(game().level));
+  const [history, setHistory] = createSignal<State[]>(() => (game(), []));
   const [tool, setTool] = createSignal<Tool>('-');
   const [progress, setProgress] = createSignal(loadProgress());
-  const analysis = createMemo(() => analyze(game().level, tracks(), game().budget));
+  const analysis = createMemo(() => analyze(game().level, state(), game().budget));
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [toasts, setToasts] = createSignal<Toast[]>([]);
   /** The board the win popup was closed on: it stays closed until the track changes. */
-  const [winClosed, setWinClosed] = createSignal<Tracks | null>(null);
+  const [winClosed, setWinClosed] = createSignal<State | null>(null);
 
   let toastId = 0;
   const dismiss = (id: number) => setToasts((t) => t.filter((x) => x.id !== id));
@@ -118,28 +143,31 @@ export function App() {
     goTo({ kind: 'level', index: i > 0 ? i - 1 : i === 0 ? 0 : LEVELS.length - 1 });
   };
 
-  const remember = () => setHistory((h) => [...h.slice(-99), tracks()]);
+  const remember = () => setHistory((h) => [...h.slice(-99), state()]);
+  const edit = (next: State) => {
+    remember();
+    setState(next);
+  };
   const undo = () => {
     const h = history();
     if (!h.length) return;
-    setTracks(h[h.length - 1]);
+    setState(h[h.length - 1]);
     setHistory(h.slice(0, -1));
   };
-  const clear = () => {
-    if (!tracks().some((m) => m)) return;
-    remember();
-    setTracks(new Uint8Array(tracks().length));
+  const startOver = () => {
+    const s = state(), lvl = game().level;
+    if (!s.tracks.some((m) => m) && s.heights.every((v, i) => v === lvl.heights[i])) return;
+    edit(fresh(lvl));
   };
   const showSolution = () => {
     const s = game().solution;
     if (!s) return;
-    remember();
-    setTracks(s.tracks.slice());
+    edit({ tracks: s.tracks.slice(), heights: game().level.heights.slice() });
   };
 
   // Record solved levels (best cost) in localStorage.
   createEffect(
-    () => (analysis().won ? { id: game().id, cost: analysis().cost } : null),
+    () => (analysis().won ? { id: game().id, cost: analysis().cost.total } : null),
     (win) => {
       if (!win) return;
       setProgress((p) => {
@@ -157,7 +185,7 @@ export function App() {
     (g) => {
       setToasts([]);
       setMenuOpen(false);
-      notify({ kind: 'info', title: g.level.name, text: g.level.hint ?? 'Connect each pair of stations of the same colour.' }, g.level.hint ? 7000 : 3500);
+      notify({ kind: 'info', title: g.level.name, text: g.level.hint || 'Lay track from each small letter on the edge to the capital of the same colour.' }, g.level.hint ? 7000 : 3500);
     },
   );
 
@@ -179,7 +207,7 @@ export function App() {
       if (!a.connected) {
         for (const c of running) if (!prev.running.has(c)) notify({ kind: 'ok', text: `🚂 ${lineName(c)} running` }, 2500);
       }
-      if (over && !prev.over) notify({ kind: 'bad', text: `All connected, but ${money(a.cost - budget)} over budget.` }, 5000);
+      if (over && !prev.over) notify({ kind: 'bad', text: `All connected, but ${money(a.cost.total - budget)} over budget.` }, 5000);
     },
   );
 
@@ -198,6 +226,8 @@ export function App() {
       } else if (k >= '1' && k <= '4') setTool(HEADINGS[Number(k) - 1]);
       else if ((HEADINGS as readonly string[]).includes(e.key)) setTool(e.key as Heading);
       else if (k === 'r' || k === 'e') setTool('remove');
+      else if (k === '5' || k === 'pageup') setTool('raise');
+      else if (k === '6' || k === 'pagedown') setTool('lower');
     };
     window.addEventListener('hashchange', onHash);
     window.addEventListener('keydown', onKey);
@@ -213,19 +243,17 @@ export function App() {
   };
 
   const nextLabel = () => (levelIndex() >= 0 && levelIndex() + 1 < LEVELS.length ? 'Next level ▶' : 'Random map ▶');
-  const showWin = () => analysis().won && winClosed() !== tracks();
+  const showWin = () => analysis().won && winClosed() !== state();
 
   return (
     <div class="app">
       <Board
         level={game().level}
-        tracks={tracks()}
+        state={state()}
         analysis={analysis()}
         tool={tool()}
-        onEdit={(t) => {
-          remember();
-          setTracks(t);
-        }}
+        onEdit={edit}
+        onProblem={(text) => notify({ kind: 'bad', text }, 2500)}
       />
 
       <div class="hud top-left">
@@ -262,6 +290,25 @@ export function App() {
         >
           🧹
         </button>
+        <span class="sep" aria-hidden="true" />
+        <button
+          class={{ active: tool() === 'raise' }}
+          onClick={() => setTool('raise')}
+          title="Raise land at a corner (5)"
+          aria-label="Raise land"
+          aria-pressed={tool() === 'raise' ? 'true' : 'false'}
+        >
+          <TerraformIcon up />
+        </button>
+        <button
+          class={{ active: tool() === 'lower' }}
+          onClick={() => setTool('lower')}
+          title="Lower land at a corner (6)"
+          aria-label="Lower land"
+          aria-pressed={tool() === 'lower' ? 'true' : 'false'}
+        >
+          <TerraformIcon up={false} />
+        </button>
       </div>
 
       <div class="toasts" aria-live="polite">
@@ -280,13 +327,13 @@ export function App() {
       <Show when={showWin()}>
         <div class="popup-layer">
           <div class="popup win" role="dialog" aria-label="Level solved">
-            <button class="close" onClick={() => setWinClosed(tracks())} aria-label="Close">
+            <button class="close" onClick={() => setWinClosed(state())} aria-label="Close">
               ✕
             </button>
             <strong>All lines running!</strong>
             <span>
-              Track cost {money(analysis().cost)} of {money(game().budget)}.
-              <Show when={analysis().cost < game().budget}> You beat the budget by {money(game().budget - analysis().cost)}.</Show>
+              Cost {money(analysis().cost.total)} of {money(game().budget)}.
+              <Show when={analysis().cost.total < game().budget}> You beat the budget by {money(game().budget - analysis().cost.total)}.</Show>
             </span>
             <button class="primary" onClick={next}>
               {nextLabel()}
@@ -344,15 +391,19 @@ export function App() {
             </For>
           </ul>
 
-          <div class={['budget', { over: analysis().cost > game().budget }]}>
+          <div class={['budget', { over: analysis().cost.total > game().budget }]}>
             <div class="budget-text">
-              <span>Track cost</span>
+              <span>Cost</span>
               <strong>
-                {money(analysis().cost)} / {money(game().budget)}
+                {money(analysis().cost.total)} / {money(game().budget)}
               </strong>
             </div>
             <div class="bar">
-              <div style={{ width: `${Math.min(100, (analysis().cost / game().budget) * 100)}%` }} />
+              <div style={{ width: `${Math.min(100, (analysis().cost.total / game().budget) * 100)}%` }} />
+            </div>
+            <div class="breakdown">
+              Track {money(analysis().cost.track + analysis().cost.trees)} · foundations {money(analysis().cost.foundations)} · land{' '}
+              {money(analysis().cost.terraform)}
             </div>
           </div>
         </section>
@@ -363,11 +414,11 @@ export function App() {
           </button>
           <button
             onClick={() => {
-              clear();
+              startOver();
               setMenuOpen(false);
             }}
           >
-            Clear
+            Start over
           </button>
           <button
             onClick={() => {
@@ -383,17 +434,28 @@ export function App() {
         <details class="help">
           <summary>How to play</summary>
           <ul>
-            <li>Connect each station to the other station of the same colour.</li>
+            <li>
+              Trains come onto the map at the arrows with a small letter and must leave by the arrow with the capital of the same colour. Lay track
+              between them.
+            </li>
             <li>
               Pick a direction from the buttons, then <b>tap</b> a tile to lay track. Tap the same piece again to take it up. For <b>|</b> and{' '}
               <b>-</b>, tap the half of the tile the piece should go on. 🧹 clears a whole tile.
             </li>
+            <li>
+              The land follows OpenTTD's rules. Track climbs a slope straight up it; across a slope it sits on a foundation, and some pieces can't
+              go on some slopes at all.
+            </li>
+            <li>
+              The raise and lower buttons move the corner of a tile nearest your tap by one step, dragging the land around it along. Houses and
+              water can't move, and track only stays if it doesn't have to move.
+            </li>
             <li>Pinch or scroll to zoom the map; drag to move it.</li>
-            <li>Trains enter and leave a station along its platform, from either end.</li>
             <li>Trains cannot turn more than 45° from one piece to the next. A red ✕ marks a joint no train can pass.</li>
             <li>Lines of different colours must never join. Straights can cross, and two diagonals can share opposite corners of a tile.</li>
             <li>
-              Each piece costs {money(PIECE_COST)}; building in woods costs {money(TREE_COST)} extra per tile. Stay within budget.
+              Each piece costs {money(PIECE_COST)}; building in woods costs {money(TREE_COST)} extra per tile, a foundation {money(FOUNDATION_COST)}{' '}
+              per tile, and moving a corner of land {money(TERRAFORM_COST)} a step. Stay within budget.
             </li>
           </ul>
         </details>

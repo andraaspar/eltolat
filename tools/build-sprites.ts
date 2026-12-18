@@ -23,7 +23,8 @@ const OUT = new URL('../src/assets/opengfx/', import.meta.url).pathname;
 const PUBLIC = new URL('../public/opengfx/', import.meta.url).pathname;
 
 const INFRA = 'sprites/png/infrastructure/infra06.png';
-const STATION = 'sprites/png/stations/RevStatBuilding_DanMacK.png';
+const LANDSCAPE = 'sprites/png/landscape/landscape031.png';
+const GRASS = 'sprites/png/terrain/grass-temperate.gimp.png';
 const HOUSES = 'sprites/png/houses/buildings.png';
 const ENGINES = 'sprites/png/trains/temperate_engines_28px.png';
 const WAGONS = 'sprites/png/trains/temperate_railwagons_28px.png';
@@ -32,8 +33,18 @@ const tree = (name: string) => `sprites/png/trees/temperate/${name}.gimp.png`;
 /** [sprite number, file, x, y, w, h, x offset, y offset] */
 type Def = [number, string, number, number, number, number, number, number];
 
+/** OpenGFX's tmpl_groundtiles: the 19 ground sprites of one terrain type, flat first. */
+const GROUND_TILES: [number, number, number, number][] = [
+  [0, 31, 0], [80, 31, 0], [160, 23, 0], [240, 23, 0],
+  [320, 31, 0], [398, 31, 0], [478, 23, 0], [558, 23, 0],
+  [638, 39, -8], [718, 39, -8], [798, 31, -8], [878, 31, -8],
+  [958, 39, -8], [1038, 39, -8], [1118, 31, -8], [1196, 47, -16],
+  [1276, 15, 0], [1356, 31, -8], [1436, 31, -8],
+].map(([x, h, oy]) => [x + 1, 1, h, oy]);
+
 const PLAIN: Def[] = [
-  [3981, 'sprites/png/terrain/grass-temperate.gimp.png', 1, 1, 64, 31, -31, 0], // flat grass
+  // Grass on every slope: flat, the 14 other non-steep slopes, then the 4 steep ones.
+  ...GROUND_TILES.map(([x, y, h, oy], k): Def => [3981 + k, GRASS, x, y, 64, h, -31, oy]),
   // Rail overlays (one track bit each, no ground): X, Y, upper, lower, right, left.
   [1005, INFRA, 66, 8, 40, 21, -19, 5],
   [1006, INFRA, 114, 8, 40, 21, -19, 5],
@@ -55,9 +66,37 @@ const PLAIN: Def[] = [
   [1020, INFRA, 2, 88, 64, 31, -31, 0],
   [1021, INFRA, 82, 88, 64, 31, -31, 0],
   [1022, INFRA, 162, 88, 64, 31, -31, 0],
+  // Rail on slopes, one sprite per slope (see _track_sloped_sprites in OpenTTD's rail_cmd.cpp).
+  [1023, INFRA, 242, 88, 64, 39, -31, -8],
+  [1024, INFRA, 322, 88, 64, 31, -31, 0],
+  [1025, INFRA, 402, 88, 64, 31, -31, 0],
+  [1026, INFRA, 482, 88, 64, 23, -31, 0],
+  [1027, INFRA, 562, 88, 64, 31, -31, -8],
+  [1028, INFRA, 642, 88, 64, 23, -31, 0],
+  [1029, INFRA, 722, 88, 64, 31, -31, -8],
+  [1030, INFRA, 2, 152, 64, 39, -31, -8],
+  [1031, INFRA, 82, 152, 64, 39, -31, -8],
+  [1032, INFRA, 162, 152, 64, 23, -31, 0],
+  [1033, INFRA, 242, 152, 64, 23, -31, 0],
+  [1034, INFRA, 322, 152, 64, 39, -31, -8],
   // Two parallel diagonals: upper + lower, left + right.
   [1035, INFRA, 402, 152, 64, 31, -31, 0],
   [1036, INFRA, 482, 152, 64, 31, -31, 0],
+  // Leveled foundations, one per non-flat slope (989 + slope).
+  [990, LANDSCAPE, 210, 1176, 64, 40, -31, -9],
+  [991, LANDSCAPE, 290, 1176, 64, 32, -31, -9],
+  [992, LANDSCAPE, 370, 1176, 64, 32, -31, -9],
+  [993, LANDSCAPE, 450, 1176, 64, 40, -31, -9],
+  [994, LANDSCAPE, 530, 1176, 64, 40, -31, -9],
+  [995, LANDSCAPE, 610, 1176, 64, 32, -31, -9],
+  [996, LANDSCAPE, 690, 1176, 64, 32, -31, -9],
+  [997, LANDSCAPE, 2, 1240, 64, 40, -31, -9],
+  [998, LANDSCAPE, 82, 1240, 64, 40, -31, -9],
+  [999, LANDSCAPE, 162, 1240, 64, 32, -31, -9],
+  [1000, LANDSCAPE, 242, 1240, 64, 32, -31, -9],
+  [1001, LANDSCAPE, 322, 1240, 64, 40, -31, -9],
+  [1002, LANDSCAPE, 402, 1240, 64, 40, -31, -9],
+  [1003, LANDSCAPE, 482, 1240, 64, 32, -31, -9],
   // Full-grown temperate trees.
   [1579, tree('tree_wide_01_leaf'), 150, 0, 45, 80, -24, -73],
   [1586, tree('tree_wide_02_leaf'), 150, 0, 45, 80, -24, -73],
@@ -77,15 +116,30 @@ const PLAIN: Def[] = [
   [1496, HOUSES, 626, 3624, 26, 29, -14, -10],
 ];
 
+/**
+ * Foundations from OpenGFX's extra set (sprites/extra/extra-foundations.pnml,
+ * temperate, first block): named by kind, as they have no base sprite number.
+ * Inclined ones are numbered corner * 2 + (Y axis ? 1 : 0), half-tile ones by
+ * corner (W, S, E, N). The half-tile offsets are moved back to the tile's own
+ * origin, undoing OpenTTD's half-tile bounding box shift.
+ */
+const EXTRA: [string, string, number, number, number, number, number, number][] = [
+  ['fi0', LANDSCAPE, 210, 1560, 64, 40, -31, -9],
+  ['fi1', LANDSCAPE, 290, 1560, 64, 40, -31, -9],
+  ['fi2', LANDSCAPE, 370, 1560, 64, 32, -31, -9],
+  ['fi3', LANDSCAPE, 450, 1560, 64, 32, -31, -9],
+  ['fi4', LANDSCAPE, 530, 1560, 64, 40, -31, -9],
+  ['fi5', LANDSCAPE, 610, 1560, 64, 40, -31, -9],
+  ['fi6', LANDSCAPE, 690, 1560, 64, 40, -31, -9],
+  ['fi7', LANDSCAPE, 2, 1624, 64, 40, -31, -9],
+  ['fh0', LANDSCAPE, 562, 2008, 64, 40, -15 - 16, -17 + 8],
+  ['fh1', LANDSCAPE, 642, 2008, 64, 33, -31, -25 + 16],
+  ['fh2', LANDSCAPE, 722, 2008, 64, 40, -47 + 16, -17 + 8],
+  ['fh3', LANDSCAPE, 2, 2072, 64, 33, -31, -9],
+];
+
 /** Sprites drawn in each line's colour (OpenTTD's company colour). */
 const COMPANY: Def[] = [
-  // Station platforms: Y front, X rear, Y rear, X front; buildings X, Y.
-  [1069, INFRA, 34, 4696, 42, 26, -9, -6],
-  [1070, INFRA, 82, 4696, 42, 26, -31, -6],
-  [1071, INFRA, 130, 4696, 42, 26, -9, -6],
-  [1072, INFRA, 178, 4696, 42, 26, -31, -6],
-  [1073, STATION, 14, 4, 42, 32, -31, -12],
-  [1074, STATION, 62, 4, 42, 32, -9, -12],
   // SH/Hendry 25 diesel engine, 4 views (N, NE, E, SE; the other 4 mirror these).
   [2929, ENGINES, 111, 93, 8, 28, -3, -18],
   [2930, ENGINES, 127, 93, 20, 22, -14, -15],
@@ -162,6 +216,7 @@ function cut(def: Def, name: string, remap: Map<number, number> = new Map()): Sp
 
 const sprites: Sprite[] = [];
 for (const def of PLAIN) sprites.push(cut(def, String(def[0])));
+for (const [name, ...rest] of EXTRA) sprites.push(cut([0, ...rest], name));
 for (const [color, ramp] of Object.entries(REMAPS)) {
   const remap = new Map(ramp.map((to, k) => [CC_START + k, to]));
   for (const def of COMPANY) sprites.push(cut(def, `${def[0]}/${color}`, remap));
@@ -214,9 +269,10 @@ writeFileSync(
 
 \`sprites.png\` holds sprites cut from [OpenGFX](https://github.com/OpenTTD/OpenGFX),
 the free base graphics set for OpenTTD, by \`tools/build-sprites.ts\`. Some are
-recoloured (station and train company colours, water shimmer); nothing else is
+recoloured (train company colours, water shimmer); nothing else is
 changed. \`sprites.json\` gives each sprite's rectangle in the atlas and its
-offset, keyed by its OpenGFX sprite number.
+offset, keyed by its OpenGFX sprite number; foundations from OpenGFX's extra
+set, which have no base sprite number, are named in \`tools/build-sprites.ts\`.
 
 Source: https://github.com/OpenTTD/OpenGFX, commit ${commit}.
 

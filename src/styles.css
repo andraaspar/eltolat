@@ -61,6 +61,10 @@ body {
   cursor: not-allowed;
 }
 
+.board.terraforming {
+  cursor: ns-resize;
+}
+
 .board.zoomed {
   cursor: grab;
 }
@@ -119,7 +123,8 @@ button.round,
 }
 
 .headings button {
-  width: 56px;
+  /* Seven buttons and a divider fit a narrow phone. */
+  width: clamp(38px, calc((100vw - 84px) / 7), 56px);
   height: 48px;
   padding: 4px;
   display: grid;
@@ -145,7 +150,12 @@ button.round,
   }
   .headings button {
     width: 56px;
-    height: 40px;
+    height: 38px;
+  }
+  .headings .sep {
+    width: auto;
+    height: 1px;
+    margin: 1px 4px;
   }
   .top-right {
     top: auto;
@@ -433,13 +443,25 @@ button.primary {
   overflow: hidden;
 }
 
+.breakdown {
+  margin-top: 5px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
 .bar > div {
   height: 100%;
   background: var(--ok);
   transition: width 0.15s;
 }
 
-.budget.over .bar > div {
+.budget.over .breakdown {
+  margin-top: 5px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.bar > div {
   background: var(--bad);
 }
 
@@ -501,4 +523,23 @@ button.primary {
 
 .headings button.active .heading-icon line {
   stroke: var(--accent);
+}
+
+.heading-icon .arrow {
+  fill: none;
+  stroke: #e8ecef;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.headings button.active .heading-icon .arrow {
+  stroke: var(--accent);
+}
+
+.headings .sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 1px;
+  background: var(--line);
 }
