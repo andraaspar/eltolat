@@ -64,8 +64,6 @@ interface Line {
   cum: number[];
   total: number;
   clusters: Cluster[];
-  /** Stretches along the line where trains go slower, in tiles, with their top speed. */
-  slow: { from: number; to: number; v: number }[];
   /** The path, to tell whether a line changed. */
   key: string;
 }
@@ -95,8 +93,7 @@ function plan(lvl: Level, analysis: Analysis): Line[] {
   analysis.routes.forEach((r, seed) => {
     if (!r.path || r.conflict) return;
     const cum = cumulative(r.path.points);
-    const slow = r.path.slow.map((z) => ({ from: cum[z.from], to: cum[z.to], v: z.speed * MAX_SPEED }));
-    lines.push({ color: r.color, seed, path: r.path, cum, total: cum[cum.length - 1], clusters: [], slow, key: JSON.stringify(r.path.points) });
+    lines.push({ color: r.color, seed, path: r.path, cum, total: cum[cum.length - 1], clusters: [], key: JSON.stringify(r.path.points) });
   });
 
   // Piece -> the lines that run over it.
@@ -284,14 +281,9 @@ export class Traffic {
         for (const b of c.blocks) this.hold(t, b.id, b.leave);
         t.next++;
       }
-      // Speed up, or brake to stop at the limit, and to keep to the speed limits of slow stretches.
+      // Speed up, or brake to stop at the limit.
       const room = Math.max(0, limit - t.head);
-      let top = MAX_SPEED;
-      for (const z of line.slow) {
-        if (z.from < t.head && z.to > t.head - TRAIN_LENGTH) top = Math.min(top, z.v);
-        else if (z.from >= t.head) top = Math.min(top, Math.sqrt(z.v * z.v + 2 * DECEL * (z.from - t.head)));
-      }
-      t.v = Math.min(top, t.v + ACCEL * dt, Math.sqrt(2 * DECEL * room));
+      t.v = Math.min(MAX_SPEED, t.v + ACCEL * dt, Math.sqrt(2 * DECEL * room));
       t.head = Math.min(limit, t.head + t.v * dt);
       if (t.head >= line.total - 1e-9) {
         for (const id of t.held.keys()) this.holders.get(id)?.delete(line.color);

@@ -21,7 +21,9 @@
 // at the same height, a level deck one step above them, and nothing under it
 // higher than the heads. A head on flat ground (or a foundation levelled flat)
 // is a ramp up to the deck; a head on a slope falling towards the bridge is
-// level with the deck.
+// level with the deck. Unlike OpenTTD there is one kind of bridge: every
+// bridge costs the same, whatever its length, and trains cross at full speed.
+// Only its look follows its length (see bridgeLook).
 
 import {
   applyFoundation,
@@ -66,8 +68,8 @@ export const FOUNDATION_COST = 50;
 export const TERRAFORM_COST = 50;
 /** Each tile of a tunnel, both entrances included. */
 export const TUNNEL_COST = 150;
-/** OpenTTD's bridge base price, scaled like the others: see bridgeCost. */
-export const BRIDGE_COST = 100;
+/** A bridge, whatever its length: its track, the foundations under its heads and clearing the trees under it included. */
+export const BRIDGE_COST = 900;
 
 /** Line colours: the middle of OpenTTD's red, blue, yellow, purple and green company colours. */
 export const COLORS: Record<string, string> = {
@@ -148,11 +150,10 @@ export const bridgeMask = (d: Dir) => BRIDGE | (1 << straightPiece(d));
 /** A tunnel entrance or a bridge head: the end of a link, which holds nothing else. */
 export const isLinkEnd = (mask: number) => (mask & (TUNNEL | BRIDGE)) !== 0;
 
-/** A bridge as the player built it: its heads, a < b in one row or column, and its type (see BRIDGE_TYPES). */
+/** A bridge as the player built it: its heads, a < b in one row or column. */
 export interface BridgeDef {
   a: number;
   b: number;
-  type: number;
 }
 
 /** What the player changes: the track, the bridges and the ground. */
@@ -384,36 +385,18 @@ function tunnelsOk(lvl: Level, s: State, tunnels: Tunnel[]): boolean {
 // ---------------------------------------------------------------------------
 // Bridges
 
-/** One of OpenTTD's rail bridge types: its name, the tiles it may span between its heads, its price factor and top speed in km/h. */
-export interface BridgeSpec {
-  name: string;
-  min: number;
-  max: number;
-  price: number;
-  speed: number;
-}
-
-/** OpenTTD's bridges (_orig_bridge in src/table/bridge_land.h), in its order, whatever their year. */
-export const BRIDGE_TYPES: readonly BridgeSpec[] = [
-  { name: 'Wooden', min: 0, max: 65535, price: 80, speed: 32 },
-  { name: 'Concrete', min: 0, max: 2, price: 112, speed: 48 },
-  { name: 'Girder, Steel', min: 0, max: 5, price: 144, speed: 64 },
-  { name: 'Suspension, Concrete', min: 2, max: 10, price: 168, speed: 80 },
-  { name: 'Suspension, Steel', min: 3, max: 65535, price: 185, speed: 96 },
-  { name: 'Suspension, Steel', min: 3, max: 65535, price: 192, speed: 112 },
-  { name: 'Cantilever, Steel', min: 3, max: 7, price: 224, speed: 160 },
-  { name: 'Cantilever, Steel', min: 3, max: 8, price: 232, speed: 208 },
-  { name: 'Cantilever, Steel', min: 3, max: 9, price: 248, speed: 240 },
-  { name: 'Girder, Steel', min: 0, max: 2, price: 240, speed: 256 },
-  { name: 'Tubular, Steel', min: 2, max: 65535, price: 255, speed: 320 },
-  { name: 'Tubular, Steel', min: 2, max: 65535, price: 380, speed: 512 },
-  { name: 'Tubular, Silicon', min: 2, max: 65535, price: 510, speed: 608 },
-];
 /** OpenTTD's default max_bridge_length and max_bridge_height settings. */
 const MAX_BRIDGE_LENGTH = 64;
 const MAX_BRIDGE_HEIGHT = 12;
-/** Top speed of the trains (OpenTTD's SH/Hendry '25'), in km/h, against which bridges slow them. */
-export const TRAIN_SPEED = 128;
+
+/**
+ * Which of OpenTTD's rail bridge types (by its index in _orig_bridge, as in
+ * bridges.json) a bridge looks like, by the tiles between its heads. Each is
+ * one that OpenTTD lets span that length and that is faster than the trains:
+ * the steel girder (256 km/h) for short ones, the cantilever (160 km/h) for
+ * longer ones, and the tubular (320 km/h) beyond what the cantilever spans.
+ */
+export const bridgeLook = (length: number) => (length <= 2 ? 9 : length <= 7 ? 6 : 10);
 
 /** A bridge head: its foundation, the slope on top (flat for a ramp, inclined for a level head) and the height on top. */
 export interface BridgeHead {
@@ -424,6 +407,8 @@ export interface BridgeHead {
 
 export interface Bridge extends BridgeDef {
   kind: 'bridge';
+  /** Which of OpenTTD's bridges it looks like: see bridgeLook. */
+  look: number;
   /** The way from a to b: E or S. */
   dir: Dir;
   /** Height of the track on the deck: one step above the heads. */
@@ -460,45 +445,18 @@ export function bridgeHead(lvl: { w: number }, H: Heights, i: number, d: Dir): B
   return { f, s: top.s, z: t.z + top.dz };
 }
 
-/** Whether a bridge type can span this many tiles between its heads. */
-export const bridgeTypeFits = (type: number, length: number) => {
-  const b = BRIDGE_TYPES[type];
-  return length >= b.min && length <= Math.min(b.max, MAX_BRIDGE_LENGTH);
-};
-
-/** OpenTTD's CalcBridgeLenCostFactor: long bridges cost more per tile. */
-function bridgeLengthFactor(tiles: number) {
-  if (tiles < 2) return tiles;
-  let sum = 2;
-  for (let left = tiles - 2, delta = 1; ; delta++) {
-    for (let k = 0; k < delta; k++) {
-      if (left === 0) return sum;
-      sum += delta;
-      left--;
-    }
-  }
-}
-
-/** What a bridge of a type costs, as OpenTTD works it out: track on every tile, heads included, and the bridge itself. Foundations and trees are extra. */
-export function bridgeCost(type: number, length: number) {
-  const tiles = length + 2;
-  return tiles * PIECE_COST + Math.round((bridgeLengthFactor(tiles) * BRIDGE_COST * BRIDGE_TYPES[type].price) / 256 / 10) * 10;
-}
-
 /**
  * OpenTTD's CmdBuildBridge, as far as the land goes: the bridge with heads on
- * tiles i and j, or why there can't be one there. The type is checked only if
- * given; otherwise it is the cheapest that fits.
+ * tiles i and j, or why there can't be one there.
  */
-export function bridgeShape(lvl: Level, H: Heights, i: number, j: number, type = -1): Bridge | string {
+export function bridgeShape(lvl: Level, H: Heights, i: number, j: number): Bridge | string {
   if (i === j) return 'Can’t start and end in the same spot.';
   const [a, b] = i < j ? [i, j] : [j, i];
   const ax = a % lvl.w, ay = Math.floor(a / lvl.w), bx = b % lvl.w, by = Math.floor(b / lvl.w);
   if (ax !== bx && ay !== by) return 'Start and end must be in line.';
   const dir: Dir = ay === by ? E : S;
   const length = bx - ax + by - ay - 1;
-  if (type < 0) type = cheapestBridge(length);
-  if (type < 0 || !bridgeTypeFits(type, length)) return 'Bridge too long.';
+  if (length > MAX_BRIDGE_LENGTH) return 'Bridge too long.';
   const ha = bridgeHead(lvl, H, a, dir), hb = bridgeHead(lvl, H, b, opp(dir));
   // OpenTTD compares the heights first, with whatever foundation each head gets.
   const za = ha?.z ?? tileSlope(H, lvl.w, ax, ay).z, zb = hb?.z ?? tileSlope(H, lvl.w, bx, by).z;
@@ -510,23 +468,14 @@ export function bridgeShape(lvl: Level, H: Heights, i: number, j: number, type =
     if (Math.max(...tileCorners(H, lvl.w, x, y)) > za) return 'Bridge is too low for the terrain.';
     if (za >= tileSlope(H, lvl.w, x, y).z + MAX_BRIDGE_HEIGHT) return 'Bridge is too high for this terrain.';
   }
-  return { kind: 'bridge', a, b, type, dir, z: za + 1, tiles, length, heads: [ha, hb] };
-}
-
-/** The cheapest bridge type that can span this many tiles, or -1. */
-export function cheapestBridge(length: number): number {
-  let best = -1;
-  for (let t = 0; t < BRIDGE_TYPES.length; t++) {
-    if (bridgeTypeFits(t, length) && (best < 0 || BRIDGE_TYPES[t].price < BRIDGE_TYPES[best].price)) best = t;
-  }
-  return best;
+  return { kind: 'bridge', a, b, look: bridgeLook(length), dir, z: za + 1, tiles, length, heads: [ha, hb] };
 }
 
 /** The bridges built, worked out from their definitions; one whose land no longer allows it comes out as a string. */
 export function bridgesOf(lvl: Level, s: State): Bridge[] {
   const out: Bridge[] = [];
   for (const d of s.bridges) {
-    const b = bridgeShape(lvl, s.heights, d.a, d.b, d.type);
+    const b = bridgeShape(lvl, s.heights, d.a, d.b);
     if (typeof b !== 'string') out.push(b);
   }
   return out;
@@ -644,17 +593,11 @@ export function costOf(lvl: Level, s: State): CostBreakdown {
   let tunnels = all.reduce((sum, t) => sum + t.tiles.length * TUNNEL_COST, 0);
   if (!tunnelsOk(lvl, s, all)) tunnels = Infinity;
   const spans = bridgesOf(lvl, s);
-  let bridges = 0;
-  for (const b of spans) {
-    bridges += bridgeCost(b.type, b.length);
-    for (const h of b.heads) if (h.f !== F_NONE) foundations += FOUNDATION_COST;
-  }
+  let bridges = spans.length * BRIDGE_COST;
   if (!bridgesOk(lvl, s, spans)) bridges = Infinity;
-  // Trees are cleared, once, wherever track is laid and under bridges.
-  const cleared = new Set<number>();
-  for (let i = 0; i < s.tracks.length; i++) if (s.tracks[i]) cleared.add(i);
-  for (const b of spans) for (const k of b.tiles) cleared.add(k);
-  for (const i of cleared) if (lvl.terrain[i] === 'T') trees += TREE_COST;
+  // Trees are cleared, once, wherever track is laid; a bridge clears its own tiles, which its price covers.
+  const bridged = new Set(spans.flatMap((b) => b.tiles));
+  for (let i = 0; i < s.tracks.length; i++) if (s.tracks[i] && !bridged.has(i) && lvl.terrain[i] === 'T') trees += TREE_COST;
   for (let i = 0; i < s.tracks.length; i++) {
     const m = s.tracks[i];
     if (!m || isLinkEnd(m)) continue;
@@ -774,8 +717,6 @@ export interface TrainPath {
   points: PathPoint[];
   /** For each point after the first, the piece the way to it runs over (tile * 6 + piece, linkKey in tunnels and on bridges), or -1. */
   pieces: number[];
-  /** Stretches between two points (by index) where trains may go no faster than a share of their top speed: the middle of bridges. */
-  slow: { from: number; to: number; speed: number }[];
 }
 
 /** Height of the track where it crosses the outer edge of a bridge head, and where it meets the deck. */
@@ -792,7 +733,6 @@ function stepsToPath(lvl: Level, H: Heights, last: Step): TrainPath {
   };
   const points: PathPoint[] = [at(first.x, first.y, first.entry, OUTSIDE), at(first.x, first.y, first.entry)];
   const pieces: number[] = [-1];
-  const slow: TrainPath['slow'] = [];
   const push = (piece: number, ...pts: PathPoint[]) => {
     for (const p of pts) {
       points.push(p);
@@ -818,7 +758,6 @@ function stepsToPath(lvl: Level, H: Heights, last: Step): TrainPath {
       const [hi, hj] = i === t.a ? t.heads : [t.heads[1], t.heads[0]];
       const lift = (p: PathPoint, z: number): PathPoint => [p[0], p[1], z, -1, 0];
       push(linkKey(t), lift(at(s.x, s.y, s.entry), headOuterZ(hi)), lift(at(s.x, s.y, s.exit), t.z));
-      slow.push({ from: points.length - 1, to: points.length, speed: Math.min(1, BRIDGE_TYPES[t.type].speed / TRAIN_SPEED) });
       push(linkKey(t), lift(at(jx, jy, opp(s.exit)), t.z), lift(at(jx, jy, s.exit), headOuterZ(hj)));
       end = [jx, jy];
       push(-1, at(end[0], end[1], s.exit));
@@ -827,7 +766,7 @@ function stepsToPath(lvl: Level, H: Heights, last: Step): TrainPath {
     }
   }
   push(-1, at(end[0], end[1], last.exit, OUTSIDE));
-  return { points, pieces, slow };
+  return { points, pieces };
 }
 
 /**
@@ -1001,7 +940,7 @@ function tunnelSite(lvl: Level, i: number): Tunnel | null {
   return sites[i];
 }
 
-/** The bridges, of the cheapest type that fits, that could go from tile i in direction d, by tile i * 4 + d. */
+/** The bridges that could go from tile i in direction d, by tile i * 4 + d. */
 const bridgeSiteCache = new WeakMap<Level, Bridge[][]>();
 function bridgeSites(lvl: Level, i: number, d: Dir): Bridge[] {
   let sites = bridgeSiteCache.get(lvl);
@@ -1080,16 +1019,16 @@ function route(lvl: Level, color: string, built: Built, edgeCost: (eid: number) 
       if (base[i] || base[j] || extra === Infinity || !turnOk(v, outward(out))) continue;
       // Other bridges may cross neither this one nor its heads.
       if (built.bridges.some((u) => u.tiles.some((k) => b.tiles.includes(k)))) continue;
-      const trees = b.tiles.filter((k) => lvl.terrain[k] === 'T' && !base[k]).length * TREE_COST;
-      const foundations = b.heads.filter((h) => h.f !== F_NONE).length * FOUNDATION_COST;
       const step: SolverStep = { x, y, entry: ent, exit: out, link: b, p: straightPiece(b.dir), prev: node.step };
-      const c = cost + bridgeCost(b.type, b.length) + trees + foundations + extra;
+      const c = cost + BRIDGE_COST + extra;
       const nx = jx + DX[out], ny = jy + DY[out];
       if (inBounds(lvl, nx, ny)) heap.push({ cost: c, x: nx, y: ny, entry: opp(out), v: outward(out), step, done: false });
       else if (jx === goal.x && jy === goal.y && out === goal.dir) heap.push({ cost: c, x: jx, y: jy, entry: ent, v: outward(out), step, done: true });
     }
     if (isLinkEnd(base[i])) continue;
     const before = base[i] ? tileFoundation(lvl, lvl.heights, i, base[i]) : F_NONE;
+    // A bridge over this tile has cleared its trees already.
+    const wooded = lvl.terrain[i] === 'T' && !base[i] && !built.bridges.some((u) => u.tiles.includes(i));
     for (let ex = 0 as Dir; ex < 4; ex++) {
       if (ex === ent) continue;
       const nv = pieceVec(ent, ex);
@@ -1099,7 +1038,7 @@ function route(lvl: Level, color: string, built: Built, edgeCost: (eid: number) 
       if (f === F_INVALID) continue;
       const extra = edgeCost(edgeId(lvl, x, y, ex));
       if (extra === Infinity) continue;
-      const c = PIECE_COST + (lvl.terrain[i] === 'T' && !base[i] ? TREE_COST : 0) + (f !== F_NONE && before === F_NONE ? FOUNDATION_COST : 0) + extra;
+      const c = PIECE_COST + (wooded ? TREE_COST : 0) + (f !== F_NONE && before === F_NONE ? FOUNDATION_COST : 0) + extra;
       const step: SolverStep = { x, y, entry: ent, exit: ex, p, prev: node.step };
       const nx = x + DX[ex], ny = y + DY[ex];
       if (inBounds(lvl, nx, ny)) {
@@ -1132,7 +1071,7 @@ function build(lvl: Level, routes: Routes): Built {
 }
 
 /** What the solver built, as a state on the level's own ground. */
-const builtState = (lvl: Level, b: Built): State => ({ tracks: b.tracks, heights: lvl.heights, bridges: b.bridges.map(({ a, b, type }) => ({ a, b, type })) });
+const builtState = (lvl: Level, b: Built): State => ({ tracks: b.tracks, heights: lvl.heights, bridges: b.bridges.map(({ a, b }) => ({ a, b })) });
 
 const layoutCost = (lvl: Level, routes: Routes) => costOf(lvl, builtState(lvl, build(lvl, routes))).total;
 

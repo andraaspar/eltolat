@@ -36,7 +36,7 @@ interface Props {
   /** With the bridge tool: the head tapped first, waiting for the other one. */
   bridgeStart: number | null;
   onBridgeStart: (i: number | null) => void;
-  /** Both heads of a bridge that can be built are picked: time to choose its type. */
+  /** Both heads of a bridge that can be built are picked: time to build it. */
   onBridge: (a: number, b: number) => void;
   /** A tap changed the track or the ground. */
   onEdit: (state: State) => void;

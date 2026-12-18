@@ -30,19 +30,22 @@ beyond the map and leaving again.
   different heights can. Land can't be lowered into a tunnel,
   and a tunnel entrance can't be terraformed or hold other track.
 - Bridges follow OpenTTD too: with the bridge tool (key H), tap the tiles for
-  its two heads, in one row or column, then pick a bridge from the list of the
-  types that can span the gap, fastest first, with what each would cost. A head
+  its two heads, in one row or column, and the bridge is built. Unlike OpenTTD
+  there is just one kind of bridge: every bridge costs the same, however long,
+  and trains cross it at full speed. Only its look follows its length: a steel
+  girder bridge for up to 2 tiles between the heads, a cantilever for up to 7
+  and a tubular one beyond that, each one of OpenTTD's bridges fast enough for
+  the trains. A head
   on flat land is a ramp up to the deck; a head on a slope rising away from the
   bridge is level with it. Other slopes get OpenTTD's bridge foundation where
   that makes them one of these, and can't hold a head otherwise. Both heads
   must end up at the same height; the deck is one step above them, must be
   clear of the land under it and at most 12 steps above it, and may be
-  between 0 and 64 tiles long, within the type's own limits. Water, track and
+  between 0 and 64 tiles long. Water, track and
   tunnel entrances can be under a bridge, and trains run on under it; houses
   can't, and trees under it are cleared. Bridges can't cross each other, nor can
   a head stand under another bridge along the same way or at the same height.
-  Trains slow down on a bridge to its top speed, if that is below theirs
-  (128 km/h): 32 km/h on a wooden one. The bridge tool or the dynamite on a
+  The bridge tool or the dynamite on a
   head pulls the bridge down. With autoslope, a head's land can only move in
   ways that keep the head as it is, and land under a bridge can't be raised
   into it or lowered so far that the bridge would be too high.
@@ -79,9 +82,8 @@ beyond the map and leaving again.
   other out.
 - Each piece costs $100, plus $50 per wooded tile, $50 per tile on a foundation,
   $50 per step a corner of land is moved, and $150 per tile of tunnel, both
-  entrances included. A bridge costs as in OpenTTD: a piece of track for each
-  of its tiles, heads included, plus the bridge, whose price grows with its
-  length and its type; a head on a foundation costs $50 more. The budget is the cost of the solver's own solution,
+  entrances included. A bridge costs $900, however long: its track, the
+  foundations under its heads and clearing the trees under it included. The budget is the cost of the solver's own solution,
   which never terraforms, so it can sometimes be beaten.
 
 ## Development
@@ -97,7 +99,7 @@ npm run build-sprites -- <OpenGFX checkout> <OpenTTD checkout>  # rebuild the sp
 ```
 
 - `src/game/core.ts`: rules, tunnels, bridges, train reachability, the solver and the random map generator (no DOM)
-- `src/game/traffic.ts`: trains and signals: blocks at crossings, reservations, braking, bridge speed limits (no DOM)
+- `src/game/traffic.ts`: trains and signals: blocks at crossings, reservations, braking (no DOM)
 - `src/game/terrain.ts`: slopes, rail foundations and terraforming, ported from OpenTTD (no DOM)
 - `src/game/levels.ts`: hand-made levels, with the map legend in `parseLevel`
 - `src/draw.ts`: isometric canvas rendering with OpenGFX sprites
@@ -113,7 +115,7 @@ OpenTTD, © the OpenGFX team, under the GNU GPL version 2 (see
 `src/assets/opengfx/`). The signals come from OpenTTD's own base graphics
 (`media/baseset/openttd/signals.png` in
 [OpenTTD](https://github.com/OpenTTD/OpenTTD), also GPL version 2). Which
-bridge sprites make up each type of bridge, how they are recoloured and where
+bridge sprites make up each of OpenTTD's types of bridge, which the game picks its looks from, how they are recoloured and where
 they are drawn follows OpenTTD's source (`src/table/bridge_land.h`,
 `src/tunnelbridge_cmd.cpp`). To rebuild the atlas:
 

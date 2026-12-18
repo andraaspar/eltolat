@@ -271,20 +271,6 @@ atlas.onload = () => (atlasReady = true);
 
 const FRAMES = atlasData.frames as Record<string, number[]>;
 
-/** CSS that shows sprite `name` from the atlas, scaled to `size` pixels across, for buttons. */
-export function spriteStyle(name: string, size: number): Record<string, string> {
-  const [x, y, w, h] = FRAMES[name];
-  const k = size / w;
-  const [aw, ah] = atlasData.size;
-  return {
-    width: `${size}px`,
-    height: `${h * k}px`,
-    'background-image': `url(${atlasUrl})`,
-    'background-size': `${aw * k}px ${ah * k}px`,
-    'background-position': `${-x * k}px ${-y * k}px`,
-  };
-}
-
 /** Draws sprite `name` with its anchor at (x, y). */
 function sprite(ctx: CanvasRenderingContext2D, name: string | number, x: number, y: number) {
   const f = FRAMES[name];
@@ -327,17 +313,15 @@ const TUNNEL_SPRITE = 2365;
 /** Flat rail recoloured for bare land, along each game direction. */
 const bareTrack = (d: Dir) => `${d === 0 || d === 2 ? 1012 : 1011}/bare`;
 
-/** OpenTTD's rail bridges (see tools/build-sprites.ts): sprites for each type, in BRIDGE_TYPES order. */
+/** OpenTTD's rail bridges (see tools/build-sprites.ts): sprites for each of its types, in its order, which bridgeLook picks from. */
 interface BridgeSprites {
   name: string;
-  /** Picture for the list of bridges to build. */
-  gui: string;
   /** By piece (OpenTTD's BridgePieces, north to middle), then axis (X = game N-S, Y = game E-W): floor, roof and pillar. */
   pieces: (string | null)[][][];
   /** Heads, by OpenTTD's ramp direction offset, level (0-3) and then ramps (4-7). */
   heads: string[];
 }
-export const BRIDGE_SPRITES = bridgeData as BridgeSprites[];
+const BRIDGE_SPRITES = bridgeData as BridgeSprites[];
 /** OpenTTD's GetBridgeRampDirectionBaseOffset, by the game direction from a head to the other one. */
 const RAMP_OFFSET = [2, 1, 0, 3];
 
@@ -884,7 +868,7 @@ function bridgeThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: T
   for (const b of analysis.bridges) {
     // Bridges above the cut are hidden with the land.
     if (cut !== null && b.z > cut) continue;
-    const spr = BRIDGE_SPRITES[b.type];
+    const spr = BRIDGE_SPRITES[b.look];
     const color = s.dashes ? pieceColor(analysis.pieceColors.get(linkKey(b)), s.time) : null;
     // OpenTTD's X axis is the game's N-S.
     const axis = b.dir === 2 ? 0 : 1;
