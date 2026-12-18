@@ -21,9 +21,10 @@
 // at the same height, a level deck one step above them, and nothing under it
 // higher than the heads. A head on flat ground (or a foundation levelled flat)
 // is a ramp up to the deck; a head on a slope falling towards the bridge is
-// level with the deck. Unlike OpenTTD there is one kind of bridge: every
-// bridge costs the same, whatever its length, and trains cross at full speed.
-// Only its look follows its length (see bridgeLook).
+// level with the deck. Unlike OpenTTD there is one kind of bridge, which
+// trains cross at full speed. Its price follows its length and how far its
+// deck is above the land under it, and is higher over water (see bridgeShape); its look follows its
+// length (see bridgeLook).
 
 import {
   applyFoundation,
@@ -68,8 +69,14 @@ export const FOUNDATION_COST = 50;
 export const TERRAFORM_COST = 50;
 /** Each tile of a tunnel, both entrances included. */
 export const TUNNEL_COST = 150;
-/** A bridge, whatever its length: its track, the foundations under its heads and clearing the trees under it included. */
-export const BRIDGE_COST = 900;
+/** A bridge's heads: their track and foundations. The bridge's tiles add to it; see bridgeShape. */
+export const BRIDGE_COST = 400;
+/** Each tile of a bridge between its heads, trees under it cleared. */
+export const BRIDGE_SPAN_COST = 100;
+/** Each step of height between the deck and the land under it, on each tile between the heads. */
+export const BRIDGE_DEPTH_COST = 50;
+/** Each tile of a bridge between its heads that is over water, on top of the rest. */
+export const BRIDGE_WATER_COST = 100;
 
 /** Line colours: the middle of OpenTTD's red, blue, yellow, purple and green company colours. */
 export const COLORS: Record<string, string> = {
@@ -417,6 +424,8 @@ export interface Bridge extends BridgeDef {
   tiles: number[];
   /** Tiles between the heads. */
   length: number;
+  /** What it costs: see bridgeShape. */
+  cost: number;
   heads: [BridgeHead, BridgeHead];
 }
 
@@ -447,7 +456,10 @@ export function bridgeHead(lvl: { w: number }, H: Heights, i: number, d: Dir): B
 
 /**
  * OpenTTD's CmdBuildBridge, as far as the land goes: the bridge with heads on
- * tiles i and j, or why there can't be one there.
+ * tiles i and j, or why there can't be one there. It costs BRIDGE_COST, plus
+ * for each tile between the heads BRIDGE_SPAN_COST, BRIDGE_DEPTH_COST for
+ * each step the deck is above the lowest corner of the land there, and
+ * BRIDGE_WATER_COST more if that tile is water.
  */
 export function bridgeShape(lvl: Level, H: Heights, i: number, j: number): Bridge | string {
   if (i === j) return 'Can’t start and end in the same spot.';
@@ -463,12 +475,15 @@ export function bridgeShape(lvl: Level, H: Heights, i: number, j: number): Bridg
   if (za !== zb) return 'Bridge heads not at the same level.';
   if (!ha || !hb) return 'Land sloped in wrong direction.';
   const tiles = Array.from({ length: length + 2 }, (_, k) => (ay + DY[dir] * k) * lvl.w + ax + DX[dir] * k);
+  let cost = BRIDGE_COST;
   for (const k of tiles.slice(1, -1)) {
     const x = k % lvl.w, y = Math.floor(k / lvl.w);
     if (Math.max(...tileCorners(H, lvl.w, x, y)) > za) return 'Bridge is too low for the terrain.';
-    if (za >= tileSlope(H, lvl.w, x, y).z + MAX_BRIDGE_HEIGHT) return 'Bridge is too high for this terrain.';
+    const ground = tileSlope(H, lvl.w, x, y).z;
+    if (za >= ground + MAX_BRIDGE_HEIGHT) return 'Bridge is too high for this terrain.';
+    cost += BRIDGE_SPAN_COST + (za + 1 - ground) * BRIDGE_DEPTH_COST + (lvl.terrain[k] === '~' ? BRIDGE_WATER_COST : 0);
   }
-  return { kind: 'bridge', a, b, look: bridgeLook(length), dir, z: za + 1, tiles, length, heads: [ha, hb] };
+  return { kind: 'bridge', a, b, look: bridgeLook(length), dir, z: za + 1, tiles, length, cost, heads: [ha, hb] };
 }
 
 /** The bridges built, worked out from their definitions; one whose land no longer allows it comes out as a string. */
@@ -593,7 +608,7 @@ export function costOf(lvl: Level, s: State): CostBreakdown {
   let tunnels = all.reduce((sum, t) => sum + t.tiles.length * TUNNEL_COST, 0);
   if (!tunnelsOk(lvl, s, all)) tunnels = Infinity;
   const spans = bridgesOf(lvl, s);
-  let bridges = spans.length * BRIDGE_COST;
+  let bridges = spans.reduce((sum, b) => sum + b.cost, 0);
   if (!bridgesOk(lvl, s, spans)) bridges = Infinity;
   // Trees are cleared, once, wherever track is laid; a bridge clears its own tiles, which its price covers.
   const bridged = new Set(spans.flatMap((b) => b.tiles));
@@ -1020,7 +1035,7 @@ function route(lvl: Level, color: string, built: Built, edgeCost: (eid: number) 
       // Other bridges may cross neither this one nor its heads.
       if (built.bridges.some((u) => u.tiles.some((k) => b.tiles.includes(k)))) continue;
       const step: SolverStep = { x, y, entry: ent, exit: out, link: b, p: straightPiece(b.dir), prev: node.step };
-      const c = cost + BRIDGE_COST + extra;
+      const c = cost + b.cost + extra;
       const nx = jx + DX[out], ny = jy + DY[out];
       if (inBounds(lvl, nx, ny)) heap.push({ cost: c, x: nx, y: ny, entry: opp(out), v: outward(out), step, done: false });
       else if (jx === goal.x && jy === goal.y && out === goal.dir) heap.push({ cost: c, x: jx, y: jy, entry: ent, v: outward(out), step, done: true });

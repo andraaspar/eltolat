@@ -2,6 +2,9 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import {
   analyze,
   BRIDGE_COST,
+  BRIDGE_DEPTH_COST,
+  BRIDGE_SPAN_COST,
+  BRIDGE_WATER_COST,
   bridgeMask,
   bridgeShape,
   COLORS,
@@ -194,6 +197,7 @@ export function App() {
     const tracks = s.tracks.slice();
     tracks[br.a] = tracks[br.b] = bridgeMask(br.dir);
     edit({ tracks, heights: s.heights, bridges: [...s.bridges, { a: br.a, b: br.b }] });
+    notify({ kind: 'info', text: `Bridge built for ${money(br.cost)}.` }, 2500);
   };
 
   const showSolution = () => {
@@ -583,8 +587,8 @@ export function App() {
               the same height can't cross; at different heights they can.
             </li>
             <li>
-              Bridges work as in OpenTTD too. With the bridge tool (<b>H</b>), tap the tiles for both ends, in one row or column. Every
-              bridge costs the same, however long, and trains cross it at full speed. On flat land a head is a ramp up to the deck; on a
+              Bridges work as in OpenTTD too. With the bridge tool (<b>H</b>), tap the tiles for both ends, in one row or column. The
+              longer and higher a bridge, the more it costs, and spans over water cost extra; trains cross every bridge at full speed. On flat land a head is a ramp up to the deck; on a
               slope rising away from the bridge it is level with it. Both heads must be at the same height and the deck must clear the land
               under it. Water, track and tunnel entrances can be under a bridge; bridges can't cross. Tap a head with the bridge tool or the
               dynamite to pull a bridge down.
@@ -611,7 +615,9 @@ export function App() {
             <li>
               Each piece costs {money(PIECE_COST)}; building in woods costs {money(TREE_COST)} extra per tile, a foundation {money(FOUNDATION_COST)}{' '}
               per tile, moving a corner of land {money(TERRAFORM_COST)} a step, and a tunnel {money(TUNNEL_COST)} for every tile of it, both
-              entrances included. A bridge costs {money(BRIDGE_COST)}, however long, its track included. Stay within budget.
+              entrances included. A bridge costs {money(BRIDGE_COST)} for its ends, plus{' '}
+              {money(BRIDGE_SPAN_COST)} for each tile between them and {money(BRIDGE_DEPTH_COST)} for each step of height between the deck and the
+              land under it on each of those tiles; each tile over water costs {money(BRIDGE_WATER_COST)} more. Stay within budget.
             </li>
           </ul>
         </details>

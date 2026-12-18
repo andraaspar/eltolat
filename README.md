@@ -31,8 +31,9 @@ beyond the map and leaving again.
   and a tunnel entrance can't be terraformed or hold other track.
 - Bridges follow OpenTTD too: with the bridge tool (key H), tap the tiles for
   its two heads, in one row or column, and the bridge is built. Unlike OpenTTD
-  there is just one kind of bridge: every bridge costs the same, however long,
-  and trains cross it at full speed. Only its look follows its length: a steel
+  there is just one kind of bridge, which trains cross at full speed. Its price
+  follows its length and its height above the land, and spans over water cost
+  more (see below). Its look follows its length: a steel
   girder bridge for up to 2 tiles between the heads, a cantilever for up to 7
   and a tubular one beyond that, each one of OpenTTD's bridges fast enough for
   the trains. A head
@@ -82,8 +83,11 @@ beyond the map and leaving again.
   other out.
 - Each piece costs $100, plus $50 per wooded tile, $50 per tile on a foundation,
   $50 per step a corner of land is moved, and $150 per tile of tunnel, both
-  entrances included. A bridge costs $900, however long: its track, the
-  foundations under its heads and clearing the trees under it included. The budget is the cost of the solver's own solution,
+  entrances included. A bridge costs $400 for its heads, their track and
+  foundations included, plus $100 for each tile between them and $50 for each
+  step the deck is above the lowest corner of the land on each of those tiles,
+  and $100 more for each of those tiles that is water; the trees under it are
+  cleared for free. The budget is the cost of the solver's own solution,
   which never terraforms, so it can sometimes be beaten.
 
 ## Development
