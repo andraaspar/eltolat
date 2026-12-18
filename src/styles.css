@@ -128,13 +128,70 @@ button.round.scenery.off {
 }
 
 .headings button {
-  /* Seven buttons and a divider fit a narrow phone. */
-  width: clamp(38px, calc((100vw - 84px) / 7), 56px);
+  /* Eight buttons and a divider fit a narrow phone. */
+  width: clamp(32px, calc((100vw - 92px) / 8), 56px);
   height: 48px;
   padding: 4px;
   display: grid;
   place-items: center;
   font-size: 1.3rem;
+}
+
+/* Depth: back up, the layers, go deeper */
+
+.depth {
+  top: calc(max(var(--edge), env(safe-area-inset-top)) + 52px);
+  right: max(var(--edge), env(safe-area-inset-right));
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.depth-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.depth-icon .slab {
+  fill: #6e5434;
+  stroke: #a88a62;
+  stroke-width: 1;
+}
+
+.depth-icon .arrow {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.depth-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 8px;
+  background: rgba(20, 24, 28, 0.7);
+  backdrop-filter: blur(6px);
+}
+
+.depth-meter button {
+  width: 24px;
+  height: 7px;
+  padding: 0;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: #6e5434;
+}
+
+.depth-meter button.surface {
+  background: #5c8a3a;
+}
+
+.depth-meter button.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 /* Short landscape screens: the direction buttons go down the right side. */
@@ -155,7 +212,7 @@ button.round.scenery.off {
   }
   .headings button {
     width: 56px;
-    height: 38px;
+    height: clamp(28px, calc((100vh - 76px) / 8), 38px);
   }
   .headings .sep {
     width: auto;
@@ -173,6 +230,10 @@ button.round.scenery.off {
     right: auto;
     left: max(var(--edge), env(safe-area-inset-left));
     bottom: calc(max(var(--edge), env(safe-area-inset-bottom)) + 52px);
+  }
+  .depth {
+    right: auto;
+    left: max(var(--edge), env(safe-area-inset-left));
   }
 }
 
@@ -527,6 +588,20 @@ button.primary {
 }
 
 .headings button.active .heading-icon line {
+  stroke: var(--accent);
+}
+
+.heading-icon .portal {
+  fill: #b9b2a3;
+  stroke: #1b1f23;
+  stroke-width: 0.75;
+}
+
+.heading-icon .hole {
+  fill: #111;
+}
+
+.headings button.active .heading-icon .portal {
   stroke: var(--accent);
 }
 

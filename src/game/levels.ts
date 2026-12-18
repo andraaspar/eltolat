@@ -120,6 +120,33 @@ export const LEVELS: LevelDef[] = [
     ],
   },
   {
+    name: 'Under the river',
+    hint: 'The river runs the whole way across. Lay a tunnel entrance on flat ground on each bank, go deeper and join them under the water.',
+    map: [
+      '  a       ',
+      ' ..T~~... ',
+      ' ...~~... ',
+      ' ...~~.T. ',
+      ' ...~~... ',
+      ' T..~~... ',
+      ' ...~~... ',
+      ' ..T~~..T ',
+      ' ...~~... ',
+      '       A  ',
+    ],
+    heights: [
+      '221111222',
+      '221111222',
+      '221111222',
+      '211111122',
+      '211111112',
+      '211111112',
+      '221111112',
+      '221111122',
+      '221111122',
+    ],
+  },
+  {
     name: 'Corner cutting',
     hint: 'Trains cannot take 90° kinks: turn gently, 45° per piece.',
     map: [

@@ -2,13 +2,17 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import {
   analyze,
   COLORS,
+  DEPTH,
+  emptyTracks,
   FOUNDATION_COST,
   parseLevel,
   PIECE_COST,
+  PORTAL_COST,
   randomLevel,
   solve,
   TERRAFORM_COST,
   TREE_COST,
+  TUNNEL_COST,
   type Level,
   type Solution,
   type State,
@@ -73,6 +77,29 @@ function TerraformIcon(props: { up: boolean }) {
   );
 }
 
+/** A tile with a tunnel mouth on it. */
+function TunnelIcon() {
+  return (
+    <svg class="heading-icon" viewBox="0 0 32 20" aria-hidden="true">
+      <path d="M16 3 L30 10 L16 17 L2 10 Z" class="tile" />
+      <path d="M9 15.5 V9.5 A7 6.5 0 0 1 23 9.5 V15.5 Z" class="portal" />
+      <path d="M12 15.5 V10.5 A4 4 0 0 1 20 10.5 V15.5 Z" class="hole" />
+    </svg>
+  );
+}
+
+/** A slab of earth with an arrow going down through it, or coming up out of it. */
+function DepthIcon(props: { down: boolean }) {
+  return (
+    <svg class="depth-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 9.5 L21.5 14 L12 18.5 L2.5 14 Z" class="slab" />
+      <path d={props.down ? 'M12 2 V21 M7.5 16.5 L12 21 L16.5 16.5' : 'M12 22 V3 M7.5 7.5 L12 3 L16.5 7.5'} class="arrow" />
+    </svg>
+  );
+}
+
+const layerName = (layer: number) => (layer === 0 ? 'Surface' : `Underground, layer ${layer} of ${DEPTH}`);
+
 function HeadingIcon(props: { heading: Heading }) {
   return (
     <svg class="heading-icon" viewBox="0 0 32 20" aria-hidden="true">
@@ -116,9 +143,13 @@ export function App() {
   const [ref, setRef] = createSignal<GameRef>(parseHash());
   const game = createMemo(() => loadGame(ref()));
   // Both reset whenever the level changes.
-  const fresh = (lvl: Level): State => ({ tracks: new Uint8Array(lvl.w * lvl.h), heights: lvl.heights.slice() });
+  const fresh = (lvl: Level): State => ({ tracks: emptyTracks(lvl), heights: lvl.heights.slice() });
   const [state, setState] = createSignal<State>(() => fresh(game().level));
   const [history, setHistory] = createSignal<State[]>(() => (game(), []));
+  /** The layer on view: 0 is the surface, DEPTH the deepest layer of tunnels. */
+  const [layer, setLayer] = createSignal(() => (game(), 0));
+  const deeper = () => setLayer((l) => Math.min(DEPTH, l + 1));
+  const backUp = () => setLayer((l) => Math.max(0, l - 1));
   const [tool, setTool] = createSignal<Tool>('-');
   const [progress, setProgress] = createSignal(loadProgress());
   const [scenery, setScenery] = createSignal(loadScenery());
@@ -239,7 +270,13 @@ export function App() {
       if (k === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
-      } else if (k >= '1' && k <= '4') setTool(HEADINGS[Number(k) - 1]);
+      } else if (k === 'arrowdown') {
+        e.preventDefault();
+        deeper();
+      } else if (k === 'arrowup') {
+        e.preventDefault();
+        backUp();
+      } else if (k === 'p') setTool('tunnel'); else if (k >= '1' && k <= '4') setTool(HEADINGS[Number(k) - 1]);
       else if ((HEADINGS as readonly string[]).includes(e.key)) setTool(e.key as Heading);
       else if (k === 'r' || k === 'e') setTool('remove');
       else if (k === 't') toggleScenery('trees');
@@ -269,6 +306,7 @@ export function App() {
         level={game().level}
         state={state()}
         analysis={analysis()}
+        layer={layer()}
         tool={tool()}
         trees={scenery().trees}
         buildings={scenery().buildings}
@@ -305,6 +343,28 @@ export function App() {
         </button>
       </div>
 
+      <div class={['hud', 'depth', { under: layer() > 0 }]} role="group" aria-label="Depth">
+        <button class="round" onClick={backUp} disabled={layer() === 0} title="Back up a layer (↑)" aria-label="Back up a layer">
+          <DepthIcon down={false} />
+        </button>
+        <div class="depth-meter" title={layerName(layer())} aria-live="polite" aria-label={layerName(layer())}>
+          <For each={Array.from({ length: DEPTH + 1 }, (_, d) => d)}>
+            {(d) => (
+              <button
+                class={{ on: layer() === d, surface: d === 0 }}
+                onClick={() => setLayer(d)}
+                title={layerName(d)}
+                aria-label={layerName(d)}
+                aria-pressed={layer() === d ? 'true' : 'false'}
+              />
+            )}
+          </For>
+        </div>
+        <button class="round" onClick={deeper} disabled={layer() === DEPTH} title="Go deeper (↓)" aria-label="Go deeper">
+          <DepthIcon down />
+        </button>
+      </div>
+
       <div class="hud headings" role="toolbar" aria-label="Track direction">
         <For each={HEADINGS}>
           {(h, i) => (
@@ -320,6 +380,15 @@ export function App() {
           )}
         </For>
         <button
+          class={{ active: tool() === 'tunnel' }}
+          onClick={() => setTool('tunnel')}
+          title="Tunnel entrance: tap the side of a tile the track comes in from (P)"
+          aria-label="Tunnel entrance"
+          aria-pressed={tool() === 'tunnel' ? 'true' : 'false'}
+        >
+          <TunnelIcon />
+        </button>
+        <button
           class={['remove', { active: tool() === 'remove' }]}
           onClick={() => setTool('remove')}
           title="Clear a tile (R, or right-click)"
@@ -331,6 +400,7 @@ export function App() {
         <span class="sep" aria-hidden="true" />
         <button
           class={{ active: tool() === 'raise' }}
+          disabled={layer() > 0}
           onClick={() => setTool('raise')}
           title="Raise land at a corner (5)"
           aria-label="Raise land"
@@ -340,6 +410,7 @@ export function App() {
         </button>
         <button
           class={{ active: tool() === 'lower' }}
+          disabled={layer() > 0}
           onClick={() => setTool('lower')}
           title="Lower land at a corner (6)"
           aria-label="Lower land"
@@ -442,6 +513,7 @@ export function App() {
             <div class="breakdown">
               Track {money(analysis().cost.track + analysis().cost.trees)} · foundations {money(analysis().cost.foundations)} · land{' '}
               {money(analysis().cost.terraform)}
+              <Show when={analysis().cost.tunnels}> · tunnels {money(analysis().cost.tunnels)}</Show>
             </div>
           </div>
         </section>
@@ -488,6 +560,12 @@ export function App() {
               The raise and lower buttons move the corner of a tile nearest your tap by one step, dragging the land around it along. Houses and
               water can't move, and track only stays if it doesn't have to move.
             </li>
+            <li>
+              Tunnels run under the land, through layers of earth. Lay a tunnel entrance on flat ground, tapping the side of the tile the track
+              comes in from; it slopes down to the layer below. The arrow buttons on the right (or the ↓ and ↑ keys) lift the earth off to show
+              each layer of tunnels, and put it back. Tunnels go under water and houses, but they can't cross or join: to pass under another tunnel, go a layer
+              deeper. Come back up with another entrance, laid from the layer above.
+            </li>
             <li>Pinch or scroll to zoom the map; drag to move it.</li>
             <li>
               🌳 and 🏠 (keys <b>T</b> and <b>B</b>) cut trees down to stumps and houses down to low walls, to see the track behind them. Tap
@@ -497,7 +575,8 @@ export function App() {
             <li>Lines of different colours must never join. Straights can cross, and two diagonals can share opposite corners of a tile.</li>
             <li>
               Each piece costs {money(PIECE_COST)}; building in woods costs {money(TREE_COST)} extra per tile, a foundation {money(FOUNDATION_COST)}{' '}
-              per tile, and moving a corner of land {money(TERRAFORM_COST)} a step. Stay within budget.
+              per tile, and moving a corner of land {money(TERRAFORM_COST)} a step. A tunnel piece costs {money(TUNNEL_COST)} and an entrance{' '}
+              {money(PORTAL_COST)}. Stay within budget.
             </li>
           </ul>
         </details>

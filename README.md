@@ -28,12 +28,21 @@ beyond the map and leaving again.
   autoslope on: it climbs a slope straight up, sits on a foundation across one,
   and some pieces can't go on some slopes at all. Houses and water block
   terraforming; track stays only if it doesn't have to move.
+- Tunnels run through three layers of earth under the map. The tunnel-entrance
+  tool (key P) lays a straight ramp on a tile, going down from the side you tap
+  to the layer below; on the surface it needs flat ground. The arrow buttons on
+  the right (or ↓ and ↑) lift the earth off to show the next layer of tunnels,
+  and put it back. Tunnels pass under water and houses, but never cross or join:
+  a tunnel tile holds one piece, or two diagonals on opposite corners. To pass
+  under another tunnel, go a layer deeper. Come back up with another entrance,
+  laid from the layer above.
 - Trains can't turn more than 45° from one piece to the next. A red ✕ marks a
   joint no train can pass.
 - Lines of different colours must never join.
 - Each piece costs $100, plus $50 per wooded tile, $50 per tile on a foundation,
-  and $50 per step a corner of land is moved. The budget is the cost of the
-  solver's own solution, which never terraforms, so it can sometimes be beaten.
+  and $50 per step a corner of land is moved. A tunnel piece costs $150 and a
+  tunnel entrance $300. The budget is the cost of the solver's own solution,
+  which never terraforms, so it can sometimes be beaten.
 
 ## Development
 
@@ -47,7 +56,7 @@ npm run check-levels  # solve every level and verify the solution (-- -v to prin
 npm run build-sprites -- <OpenGFX checkout>  # rebuild the sprite atlas
 ```
 
-- `src/game/core.ts`: rules, train reachability, the solver and the random map generator (no DOM)
+- `src/game/core.ts`: rules, tunnel layers, train reachability, the solver and the random map generator (no DOM)
 - `src/game/terrain.ts`: slopes, rail foundations and terraforming, ported from OpenTTD (no DOM)
 - `src/game/levels.ts`: hand-made levels, with the map legend in `parseLevel`
 - `src/draw.ts`: isometric canvas rendering with OpenGFX sprites

@@ -5,7 +5,32 @@
 // the top, game x running down-right and game y down-left. All drawing is in
 // "world pixels", where a tile is 64x32 like an OpenTTD sprite and one height
 // step is 8 pixels; the caller scales the context to fit.
-import { COLORS, DX, DY, edgeZ, MID, OUTSIDE, PIECES, hasPiece, opp, type Analysis, type Dir, type Level, type Point, type Point3, type State } from './game/core.ts';
+import {
+  COLORS,
+  DEPTH,
+  DX,
+  DY,
+  edgeZ,
+  hasPiece,
+  isRamp,
+  layerZ,
+  linksAt,
+  MID,
+  opp,
+  OUTSIDE,
+  PIECES,
+  rampPiece,
+  rampUp,
+  trackZ,
+  type Analysis,
+  type Dir,
+  type Level,
+  type Mark,
+  type PathPoint,
+  type Point,
+  type Point3,
+  type State,
+} from './game/core.ts';
 import {
   applyFoundation,
   cornerToTrackBits,
@@ -57,12 +82,16 @@ export type Hover =
   | { kind: 'piece'; x: number; y: number; piece: number; removing: boolean; problem: string | null }
   /** A tap would clear the whole tile. */
   | { kind: 'tile'; x: number; y: number }
+  /** A tap would lay or take up a tunnel entrance whose high edge is `up`. */
+  | { kind: 'ramp'; x: number; y: number; up: Dir; removing: boolean; problem: string | null }
   /** A tap would raise (dir 1) or lower (dir -1) this corner. */
   | { kind: 'corner'; cx: number; cy: number; dir: 1 | -1 };
 
 export interface Scene {
   level: Level;
   state: State;
+  /** The layer on view: 0 is the surface, higher is deeper underground. */
+  layer: number;
   analysis: Analysis;
   hover: Hover | null;
   /** Seconds since start, for animation. */
@@ -80,7 +109,10 @@ const Z = 8;
 /** Room around the map for gates, trees and buildings. */
 const MARGIN_X = 56;
 const TOP = 72;
-const BOTTOM = 44;
+/** Below the map: the cut face of the land, as deep as the deepest layer's. */
+const BOTTOM = 44 - layerZ(DEPTH) * Z;
+/** How far the cut face of the land reaches below the ground on view, in height steps. */
+const SKIRT = 1.5;
 const CONFLICT = '#ff1744';
 
 // ---------------------------------------------------------------------------
@@ -154,9 +186,18 @@ export interface Pick {
   inside: boolean;
 }
 
-/** The tile under a screen point (in world pixels): the frontmost one whose surface covers it. */
-export function pickTile(lvl: Level, s: State, sx: number, sy: number): Pick {
+/** The tile under a screen point (in world pixels) on `layer`: on the surface, the frontmost one whose ground covers it. */
+export function pickTile(lvl: Level, s: State, sx: number, sy: number, layer = 0): Pick {
   const L = layout(lvl);
+  if (layer > 0) {
+    // Underground the ground is flat.
+    const a = (sx - L.ox) / (TILE_W / 2), b = (sy + layerZ(layer) * Z - L.oy) / (TILE_H / 2);
+    const fx = (a + b) / 2, fy = (b - a) / 2;
+    const x = Math.floor(fx), y = Math.floor(fy);
+    const inside = x >= 0 && y >= 0 && x < lvl.w && y < lvl.h;
+    const cx = Math.min(lvl.w - 1, Math.max(0, x)), cy = Math.min(lvl.h - 1, Math.max(0, y));
+    return { x: cx, y: cy, u: fx - cx, v: fy - cy, inside };
+  }
   for (let y = lvl.h - 1; y >= 0; y--) {
     for (let x = lvl.w - 1; x >= 0; x--) {
       const c = topCorners(lvl, s, x, y);
@@ -202,6 +243,12 @@ export function headingPiece(h: Heading, u: number, v: number): number {
     case '-':
       return u + v < 1 ? 5 : 3;
   }
+}
+
+/** The edge of a tile nearest a point (u, v) in it. */
+export function nearestEdge(u: number, v: number): Dir {
+  const d = [v, 1 - u, 1 - v, u];
+  return d.indexOf(Math.min(...d)) as Dir;
 }
 
 // ---------------------------------------------------------------------------
@@ -354,12 +401,10 @@ function drawTrackTile(ctx: CanvasRenderingContext2D, px: number, py: number, s:
   }
 }
 
-/** The ballast strip of a piece, as a polygon in tiles with heights, for tinting. */
-function piecePolygon(lvl: Level, H: Heights, x: number, y: number, p: number): Point3[] {
+/** The ballast strip of a piece, as a polygon in tiles with heights; za and zb are the heights at its two ends. */
+function piecePolygon(x: number, y: number, p: number, za: number, zb: number, w = 0.19): Point3[] {
   const [a, b] = PIECES[p];
-  const za = edgeZ(lvl, H, x, y, a), zb = edgeZ(lvl, H, x, y, b);
   const [ax, ay] = edgeMid(x, y, a), [bx, by] = edgeMid(x, y, b);
-  const w = 0.19;
   // Points across each end, along that end's edge.
   const across = (d: Dir, mx: number, my: number, k: number): Point => (d === 0 || d === 2 ? [mx + k * w, my] : [mx, my + k * w]);
   const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
@@ -412,29 +457,74 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         if (!hasPiece(mask, p)) continue;
         const tint = pieceTint(analysis.pieceColors.get(i * 6 + p), s.time);
         if (!tint) continue;
-        ctx.fillStyle = tint;
-        ctx.beginPath();
-        for (const pt of piecePolygon(lvl, H, x, y, p)) ctx.lineTo(...project(L, ...pt));
-        ctx.closePath();
-        ctx.fill();
         const [a, b] = PIECES[p];
-        const za = edgeZ(lvl, H, x, y, a);
-        if (za === edgeZ(lvl, H, x, y, b)) sprite(ctx, OVERLAY[PIECE_BITS[p]], ...project(L, x, y, za));
+        const za = edgeZ(lvl, H, x, y, a), zb = edgeZ(lvl, H, x, y, b);
+        fillPoly(ctx, L, piecePolygon(x, y, p, za, zb), tint);
+        if (za === zb) sprite(ctx, OVERLAY[PIECE_BITS[p]], ...project(L, x, y, za));
       }
       ctx.restore();
+      if (isRamp(mask)) drawRampMouth(ctx, L, x, y, rampUp(mask), t.z, true);
     }
   }
 }
 
-/** The cut faces of the land along the two front edges of the map. */
+function fillPoly(ctx: CanvasRenderingContext2D, L: Layout, pts: Point3[], fill: string | CanvasGradient) {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  for (const pt of pts) ctx.lineTo(...project(L, ...pt));
+  ctx.closePath();
+  ctx.fill();
+}
+
+/**
+ * The opening of a tunnel entrance on a tile whose high edge is `up`, at
+ * height z. Seen from above (`down`) the track sinks into the dark towards
+ * the far edge; seen from below it climbs towards daylight at the high edge.
+ */
+function drawRampMouth(ctx: CanvasRenderingContext2D, L: Layout, x: number, y: number, up: Dir, z: number, down: boolean) {
+  const lo = opp(up);
+  const [ux, uy] = edgeMid(x, y, up), [lx, ly] = edgeMid(x, y, lo);
+  // Half the opening's width, across the track.
+  const ax = DY[up] ? 0.3 : 0, ay = DX[up] ? 0.3 : 0;
+  const [sx0, sy0] = project(L, ux, uy, z), [sx1, sy1] = project(L, lx, ly, z);
+  const g = ctx.createLinearGradient(sx0, sy0, sx1, sy1);
+  if (down) {
+    g.addColorStop(0, 'rgba(12, 8, 4, 0.05)');
+    g.addColorStop(0.45, 'rgba(12, 8, 4, 0.5)');
+    g.addColorStop(1, 'rgba(12, 8, 4, 0.97)');
+  } else {
+    g.addColorStop(0, 'rgba(255, 238, 190, 0.6)');
+    g.addColorStop(0.55, 'rgba(255, 238, 190, 0.12)');
+    g.addColorStop(1, 'rgba(255, 238, 190, 0)');
+  }
+  const side = (k: number, fx: number, fy: number): Point3 => [fx + ax * k, fy + ay * k, z];
+  fillPoly(ctx, L, [side(-1, ux, uy), side(1, ux, uy), side(1, lx, ly), side(-1, lx, ly)], g);
+  // Stone kerbs along both sides, and a lintel across the end the track disappears into.
+  const line = (a: Point3, b: Point3, color: string, width: number) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(...project(L, ...a));
+    ctx.lineTo(...project(L, ...b));
+    ctx.stroke();
+  };
+  ctx.lineCap = 'round';
+  for (const k of [-1, 1]) line(side(k, ux, uy), side(k, lx, ly), '#cfc6b3', 2);
+  const [ex, ey] = down ? [lx, ly] : [ux, uy];
+  line(side(-1.15, ex, ey), side(1.15, ex, ey), down ? '#cfc6b3' : '#fff4d6', 3);
+}
+
+/** The cut faces of the land along the two front edges of the map, from the ground on view down. */
 function drawSkirt(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
   const { level: lvl } = s;
   const H = s.state.heights;
   const W1 = lvl.w + 1;
-  const base = -1.5;
+  const under = s.layer > 0;
+  const top = (cx: number, cy: number) => (under ? layerZ(s.layer) : H[cy * W1 + cx]);
+  const base = (under ? layerZ(s.layer) : 0) - SKIRT;
   const face = (pts: [number, number][], fill: string) => {
     ctx.beginPath();
-    for (const [cx, cy] of pts) ctx.lineTo(...project(L, cx, cy, H[cy * W1 + cx]));
+    for (const [cx, cy] of pts) ctx.lineTo(...project(L, cx, cy, top(cx, cy)));
     for (let k = pts.length - 1; k >= 0; k--) ctx.lineTo(...project(L, pts[k][0], pts[k][1], base));
     ctx.closePath();
     ctx.fillStyle = fill;
@@ -445,12 +535,87 @@ function drawSkirt(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
   // Strata lines.
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.18)';
   ctx.lineWidth = 1;
-  for (let z = 0; z >= base; z -= 0.5) {
+  for (let z = base + SKIRT; z >= base; z -= 0.5) {
     ctx.beginPath();
     ctx.moveTo(...project(L, lvl.w, 0, z));
     ctx.lineTo(...project(L, lvl.w, lvl.h, z));
     ctx.lineTo(...project(L, 0, lvl.h, z));
     ctx.stroke();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Underground: a flat layer of earth with tunnels, and faint outlines of what
+// lies above.
+
+const EARTH = ['#5b4630', '#574330', '#5f4a33', '#54412d'];
+const TUNNEL_BALLAST = '#8b8273';
+
+function drawUnderground(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
+  const { level: lvl, state, analysis } = s;
+  const { tracks } = state;
+  const v = s.layer, z = layerZ(v), wh = lvl.w * lvl.h;
+  const diamond = (x: number, y: number): Point3[] => [[x, y, z], [x + 1, y, z], [x + 1, y + 1, z], [x, y + 1, z]];
+  // Earth, a little uneven, with a faint grid.
+  for (let y = 0; y < lvl.h; y++) {
+    for (let x = 0; x < lvl.w; x++) fillPoly(ctx, L, diamond(x, y), EARTH[Math.floor(hash(y * lvl.w + x + v * 131, 7) * EARTH.length)]);
+  }
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let k = 0; k <= lvl.w; k++) {
+    ctx.moveTo(...project(L, k, 0, z));
+    ctx.lineTo(...project(L, k, lvl.h, z));
+  }
+  for (let k = 0; k <= lvl.h; k++) {
+    ctx.moveTo(...project(L, 0, k, z));
+    ctx.lineTo(...project(L, lvl.w, k, z));
+  }
+  ctx.stroke();
+
+  // What lies above: water and houses on the surface, and track on the layers above.
+  for (let y = 0; y < lvl.h; y++) {
+    for (let x = 0; x < lvl.w; x++) {
+      const t = lvl.terrain[y * lvl.w + x];
+      if (t === '~') fillPoly(ctx, L, diamond(x, y), 'rgba(70, 140, 230, 0.28)');
+      else if (t === 'H') fillPoly(ctx, L, [[x + 0.15, y + 0.15, z], [x + 0.85, y + 0.15, z], [x + 0.85, y + 0.85, z], [x + 0.15, y + 0.85, z]], 'rgba(235, 225, 205, 0.16)');
+    }
+  }
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 2;
+  for (let u = 0; u < v; u++) {
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.32 / (v - u)})`;
+    ctx.beginPath();
+    for (let i = 0; i < wh; i++) {
+      // Entrances down into this layer are drawn in full below.
+      if (u === v - 1 && isRamp(tracks[u * wh + i])) continue;
+      const x = i % lvl.w, y = Math.floor(i / lvl.w);
+      for (const link of linksAt(lvl, tracks, u, i, false)) {
+        ctx.moveTo(...project(L, ...edgeMid(x, y, link.a), z));
+        ctx.lineTo(...project(L, ...edgeMid(x, y, link.b), z));
+      }
+    }
+    ctx.stroke();
+  }
+
+  // Track on this layer.
+  for (let y = 0; y < lvl.h; y++) {
+    for (let x = 0; x < lvl.w; x++) {
+      const i = y * lvl.w + x;
+      const k = v * wh + i;
+      const m = tracks[k], above = tracks[k - wh];
+      // A tunnel entrance going down from here, or one coming down from above.
+      const ramp = isRamp(m) ? m : isRamp(above) ? above : 0;
+      const pieces: [number, number][] = ramp ? [[rampPiece(ramp), (isRamp(m) ? k : k - wh) * 6 + rampPiece(ramp)]] : [];
+      if (!ramp) for (let p = 0; p < 6; p++) if (hasPiece(m, p)) pieces.push([p, k * 6 + p]);
+      for (const [p] of pieces) fillPoly(ctx, L, piecePolygon(x, y, p, z, z, 0.24), TUNNEL_BALLAST);
+      for (const [p, key] of pieces) {
+        const tint = pieceTint(analysis.pieceColors.get(key), s.time);
+        if (tint) fillPoly(ctx, L, piecePolygon(x, y, p, z, z), tint);
+        sprite(ctx, OVERLAY[PIECE_BITS[p]], ...project(L, x, y, z));
+      }
+      if (ramp) drawRampMouth(ctx, L, x, y, rampUp(ramp), z, isRamp(m));
+    }
   }
 }
 
@@ -710,19 +875,29 @@ function sceneryThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: 
 // ---------------------------------------------------------------------------
 // Trains
 
-function polylineSampler(pts: Point3[]) {
+function polylineSampler(pts: PathPoint[]) {
   const cum = [0];
   for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
   const total = cum[cum.length - 1];
-  const at = (s: number): Point3 => {
+  const at = (s: number): PathPoint => {
     s = Math.min(total, Math.max(0, s));
     let k = 1;
     while (k < cum.length - 1 && cum[k] < s) k++;
     const f = (s - cum[k - 1]) / (cum[k] - cum[k - 1] || 1);
     const a = pts[k - 1], b = pts[k];
-    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+    return a.map((c, n) => c + (b[n] - c) * f) as PathPoint;
   };
   return { total, at };
+}
+
+/** How a point on a train's way looks from `layer`: its height and opacity, or null where it can't be seen. */
+function seenFrom(p: PathPoint, layer: number): { z: number; alpha: number } | null {
+  const t = p[4];
+  if (t === layer) return { z: p[2], alpha: 1 };
+  // Going into the ground at an entrance on this layer, or coming out of one from the layer above.
+  if (t > layer && t < layer + 1) return { z: p[2], alpha: layer + 1 - t };
+  if (t < layer && t > layer - 1) return { z: p[3], alpha: t - layer + 1 };
+  return null;
 }
 
 const CAR = 0.5; // car length in tiles, as in OpenTTD
@@ -740,7 +915,7 @@ function view(dx: number, dy: number) {
 }
 
 /** A train comes in from beyond the entry gate, runs through and leaves beyond the exit, again and again. */
-function trainThings(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, path: Point3[], color: string, time: number, seed: number, out: Thing[]) {
+function trainThings(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, layer: number, path: PathPoint[], color: string, time: number, seed: number, out: Thing[]) {
   const { total, at } = polylineSampler(path);
   const len = CAR * CARS;
   const travel = total - len;
@@ -759,18 +934,21 @@ function trainThings(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, path:
     const [ax, ay] = at(mid - CAR * 0.4);
     const [bx, by] = at(mid + CAR * 0.4);
     const p = at(mid);
+    const seen = seenFrom(p, layer);
+    if (!seen) continue;
     const name = `${(k === CARS - 1 ? ENGINE : WAGON) + view(bx - ax, by - ay)}/${color}`;
     const l = Math.hypot(bx - ax, by - ay) || 1;
     const hx = Math.abs(bx - ax) / l * 0.22 + 0.08, hy = Math.abs(by - ay) / l * 0.22 + 0.08;
-    out.push(thing(ctx, L, name, p, [p[0] - hx, p[0] + hx, p[1] - hy, p[1] + hy], fade(p[0], p[1])));
+    out.push(thing(ctx, L, name, [p[0], p[1], seen.z], [p[0] - hx, p[0] + hx, p[1] - hy, p[1] + hy], fade(p[0], p[1]) * seen.alpha));
   }
 }
 
 // ---------------------------------------------------------------------------
 // Markers drawn over everything.
 
-function drawBreaks(ctx: CanvasRenderingContext2D, L: Layout, breaks: Point3[]) {
-  for (const [bx, by, bz] of breaks) {
+function drawBreaks(ctx: CanvasRenderingContext2D, L: Layout, breaks: Mark[], layer: number) {
+  for (const [bx, by, bz, bl] of breaks) {
+    if (bl !== layer) continue;
     const [x, y] = project(L, bx, by, bz + 0.5);
     cross(ctx, x, y, CONFLICT);
   }
@@ -793,8 +971,9 @@ function cross(ctx: CanvasRenderingContext2D, x: number, y: number, fill: string
   ctx.stroke();
 }
 
-function outlineTile(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, s: State, x: number, y: number) {
-  const [hw, hs, he, hn] = topCorners(lvl, s, x, y);
+function outlineTile(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, s: State, layer: number, x: number, y: number) {
+  const z = layerZ(layer);
+  const [hw, hs, he, hn] = layer ? [z, z, z, z] : topCorners(lvl, s, x, y);
   ctx.beginPath();
   ctx.lineTo(...project(L, x, y, hn));
   ctx.lineTo(...project(L, x + 1, y, he));
@@ -830,18 +1009,31 @@ function drawHover(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, h: Hover)
     ctx.stroke();
     return;
   }
-  const bad = h.kind === 'piece' && !!h.problem;
-  const removing = h.kind === 'tile' || (h.kind === 'piece' && h.removing);
+  const bad = h.kind !== 'tile' && !!h.problem;
+  const removing = h.kind === 'tile' || h.removing;
   const color = removing || bad ? 'rgba(255,60,60,0.95)' : 'rgba(255,255,255,0.9)';
-  outlineTile(ctx, L, lvl, state, h.x, h.y);
-  ctx.strokeStyle = h.kind === 'piece' ? (removing || bad ? 'rgba(255,60,60,0.5)' : 'rgba(255,255,255,0.4)') : color;
+  outlineTile(ctx, L, lvl, state, s.layer, h.x, h.y);
+  ctx.strokeStyle = h.kind !== 'tile' ? (removing || bad ? 'rgba(255,60,60,0.5)' : 'rgba(255,255,255,0.4)') : color;
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  if (h.kind !== 'piece') return;
-  // The piece a tap would lay (white) or take up (red).
-  const [a, b] = PIECES[h.piece];
-  const pa = project(L, ...edgeMid(h.x, h.y, a), edgeZ(lvl, state.heights, h.x, h.y, a));
-  const pb = project(L, ...edgeMid(h.x, h.y, b), edgeZ(lvl, state.heights, h.x, h.y, b));
+  if (h.kind === 'tile') return;
+  // The piece a tap would lay (white) or take up (red); for an entrance, an arrow the way down.
+  const [a, b] = h.kind === 'ramp' ? [h.up, opp(h.up)] : PIECES[h.piece];
+  const pa = project(L, ...edgeMid(h.x, h.y, a), trackZ(lvl, state.heights, s.layer, h.x, h.y, a));
+  const pb = project(L, ...edgeMid(h.x, h.y, b), trackZ(lvl, state.heights, s.layer, h.x, h.y, b));
+  if (h.kind === 'ramp') {
+    const dx = pb[0] - pa[0], dy = pb[1] - pa[1], l = Math.hypot(dx, dy) || 1;
+    const ux = dx / l, uy = dy / l, r = 7;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(pb[0] + ux * 2, pb[1] + uy * 2);
+    ctx.lineTo(pb[0] - ux * r - uy * r * 0.8, pb[1] - uy * r + ux * r * 0.8);
+    ctx.lineTo(pb[0] - ux * r + uy * r * 0.8, pb[1] - uy * r - ux * r * 0.8);
+    ctx.closePath();
+    ctx.fill();
+    pb[0] -= ux * r;
+    pb[1] -= uy * r;
+  }
   ctx.strokeStyle = color;
   ctx.lineWidth = 4;
   ctx.lineCap = 'round';
@@ -861,19 +1053,25 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene) {
   const L = layout(s.level);
   if (!atlasReady) return;
   ctx.imageSmoothingEnabled = false;
-  drawGateTrack(ctx, s, L, false);
-  drawGround(ctx, s, L);
-  drawSkirt(ctx, s, L);
-  drawGateTrack(ctx, s, L, true);
-
+  const surface = s.layer === 0;
   const things: Thing[] = [];
-  sceneryThings(ctx, s, L, things);
+  if (surface) {
+    drawGateTrack(ctx, s, L, false);
+    drawGround(ctx, s, L);
+    drawSkirt(ctx, s, L);
+    drawGateTrack(ctx, s, L, true);
+    sceneryThings(ctx, s, L, things);
+  } else {
+    // The layers of earth above are lifted off: only this one is drawn.
+    drawUnderground(ctx, s, L);
+    drawSkirt(ctx, s, L);
+  }
   s.analysis.routes.forEach((r, k) => {
-    if (r.path && !r.conflict) trainThings(ctx, L, s.level, r.path, r.color, s.time, k, things);
+    if (r.path && !r.conflict) trainThings(ctx, L, s.level, s.layer, r.path, r.color, s.time, k, things);
   });
   for (const t of sortThings(things)) t.draw();
 
-  drawBreaks(ctx, L, s.analysis.breaks);
-  drawGateMarks(ctx, s, L);
+  drawBreaks(ctx, L, s.analysis.breaks, s.layer);
+  if (surface) drawGateMarks(ctx, s, L);
   if (s.hover) drawHover(ctx, L, s, s.hover);
 }
