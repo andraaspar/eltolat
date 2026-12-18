@@ -15,6 +15,7 @@ import {
   MID,
   opp,
   PIECES,
+  straightPiece,
   tunnelKey,
   type Analysis,
   type Dir,
@@ -270,10 +271,6 @@ function sprite(ctx: CanvasRenderingContext2D, name: string | number, x: number,
   ctx.drawImage(atlas, sx, sy, w, h, Math.round(x) + ox, Math.round(y) + oy, w, h);
 }
 
-/** A sprite with its sleepers in a line's colour, where it has a version so recoloured. */
-const inColor = (name: string | number, color: string | null | undefined) =>
-  color && FRAMES[`${name}/${color}`] ? `${name}/${color}` : name;
-
 /** Screen rectangle a sprite covers, for working out what overlaps what. */
 function spriteRect(name: string | number, x: number, y: number) {
   const [, , w, h, ox, oy] = FRAMES[name];
@@ -382,12 +379,8 @@ function clipHalftile(ctx: CanvasRenderingContext2D, x: number, y: number, c: Co
   ctx.clip();
 }
 
-/**
- * OpenTTD's DrawTrackBits: ground, foundation and rails of a tile with track.
- * (px, py) is the tile's top corner at height 0. With a colour, the track has
- * its sleepers in that line's colour.
- */
-function drawTrackTile(ctx: CanvasRenderingContext2D, px: number, py: number, s: number, z: number, bits: number, color?: string) {
+/** OpenTTD's DrawTrackBits: ground, foundation and rails of a tile with track. (px, py) is the tile's top corner at height 0. */
+function drawTrackTile(ctx: CanvasRenderingContext2D, px: number, py: number, s: number, z: number, bits: number) {
   let f = railFoundation(s, bits);
   let hc = -1;
   if (isNonContinuous(f)) {
@@ -398,11 +391,11 @@ function drawTrackTile(ctx: CanvasRenderingContext2D, px: number, py: number, s:
   const top = drawFoundation(ctx, px, py, f, s, z);
   const ty = py - top.z * Z;
   if (!bits) sprite(ctx, GRASS + slopeSprite(top.s), px, ty);
-  else if (top.s !== SLOPE_FLAT) sprite(ctx, inColor(TRACK_Y_SPRITE + TRACK_SLOPED[top.s], color), px, ty);
-  else if (PLAIN_TRACK[bits]) sprite(ctx, inColor(PLAIN_TRACK[bits], color), px, ty);
+  else if (top.s !== SLOPE_FLAT) sprite(ctx, TRACK_Y_SPRITE + TRACK_SLOPED[top.s], px, ty);
+  else if (PLAIN_TRACK[bits]) sprite(ctx, PLAIN_TRACK[bits], px, ty);
   else {
-    sprite(ctx, inColor(junctionGround(bits), color), px, ty);
-    for (const b of [TRACK_X, TRACK_Y, TRACK_UPPER, TRACK_LOWER, TRACK_LEFT, TRACK_RIGHT]) if (bits & b) sprite(ctx, inColor(OVERLAY[b], color), px, ty);
+    sprite(ctx, junctionGround(bits), px, ty);
+    for (const b of [TRACK_X, TRACK_Y, TRACK_UPPER, TRACK_LOWER, TRACK_LEFT, TRACK_RIGHT]) if (bits & b) sprite(ctx, OVERLAY[b], px, ty);
   }
   if (hc >= 0) {
     // The raised half: its own foundation, then the track on top.
@@ -417,37 +410,23 @@ function drawTrackTile(ctx: CanvasRenderingContext2D, px: number, py: number, s:
     const hy = py - zz * Z;
     ctx.save();
     clipHalftile(ctx, px, hy, c);
-    sprite(ctx, inColor(TRACK_Y_SPRITE + TRACK_SLOPED[slopeWithThreeCorners(oppositeCorner(c))], color), px, hy);
+    sprite(ctx, TRACK_Y_SPRITE + TRACK_SLOPED[slopeWithThreeCorners(oppositeCorner(c))], px, hy);
     ctx.restore();
   }
 }
 
-/** The strip of a tile a piece's sleepers lie in, as a polygon in tiles with heights. */
-function piecePolygon(lvl: Level, H: Heights, x: number, y: number, p: number): Point3[] {
+/** The two ends of a piece, in the middle of the tile edges it joins, with their heights. */
+function pieceEnds(lvl: Level, H: Heights, x: number, y: number, p: number): [Point3, Point3] {
   const [a, b] = PIECES[p];
-  const za = edgeZ(lvl, H, x, y, a), zb = edgeZ(lvl, H, x, y, b);
-  const [ax, ay] = edgeMid(x, y, a), [bx, by] = edgeMid(x, y, b);
-  const w = SLEEPER_HALF;
-  // Points across each end, along that end's edge.
-  const across = (d: Dir, mx: number, my: number, k: number): Point => (d === 0 || d === 2 ? [mx + k * w, my] : [mx, my + k * w]);
-  const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
-  const zAt = ([fx, fy]: Point): Point3 => {
-    const t = Math.min(1, Math.max(0, ((fx - ax) * dx + (fy - ay) * dy) / len2));
-    return [fx, fy, za + (zb - za) * t];
-  };
-  const pts = [across(a, ax, ay, -1), across(a, ax, ay, 1), across(b, bx, by, -1), across(b, bx, by, 1)];
-  // The strip is convex: order its corners around the middle.
-  const cx = (ax + bx) / 2, cy = (ay + by) / 2;
-  pts.sort((p, q) => Math.atan2(p[1] - cy, p[0] - cx) - Math.atan2(q[1] - cy, q[0] - cx));
-  return pts.map(zAt);
+  return [
+    [...edgeMid(x, y, a), edgeZ(lvl, H, x, y, a)],
+    [...edgeMid(x, y, b), edgeZ(lvl, H, x, y, b)],
+  ];
 }
 
-/** Half the width of the strip a piece's sleepers lie in, in tiles: a little more than the sleepers, to take them all in. */
-const SLEEPER_HALF = 0.24;
-
 /**
- * The colour of the line whose trains use a piece, for its sleepers. Where
- * lines of different colours join, the sleepers take each colour in turn.
+ * The colour of the line whose trains use a piece. Where lines of different
+ * colours join, the piece takes each colour in turn.
  */
 function pieceColor(colors: Set<string> | undefined, time: number): string | null {
   if (!colors || colors.size === 0) return null;
@@ -455,11 +434,35 @@ function pieceColor(colors: Set<string> | undefined, time: number): string | nul
   return all[Math.floor(time * 2.5) % all.length];
 }
 
-function clipPoly(ctx: CanvasRenderingContext2D, L: Layout, pts: Point3[]) {
+/** Length of a dash and the gap after it, in screen pixels at zoom 1. */
+const DASH = 5;
+const DASH_GAP = 4;
+
+/**
+ * A dashed line in a line's colour down the middle of a stretch of track,
+ * from a to b, to show which trains use it. Each stretch fits a whole number
+ * of dashes, with half a gap at each end, so the dashes run on evenly from one
+ * piece to the next.
+ */
+function drawDashes(ctx: CanvasRenderingContext2D, L: Layout, a: Point3, b: Point3, color: string) {
+  const pa = project(L, ...a), pb = project(L, ...b);
+  const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+  const k = len / (Math.max(1, Math.round(len / (DASH + DASH_GAP))) * (DASH + DASH_GAP));
+  ctx.save();
+  ctx.setLineDash([DASH * k, DASH_GAP * k]);
+  ctx.lineDashOffset = (-DASH_GAP * k) / 2;
   ctx.beginPath();
-  for (const pt of pts) ctx.lineTo(...project(L, ...pt));
-  ctx.closePath();
-  ctx.clip();
+  ctx.moveTo(...pa);
+  ctx.lineTo(...pb);
+  // A dark edge, then the colour.
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+  ctx.strokeStyle = COLORS[color];
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
@@ -479,7 +482,12 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         const [px, py] = project(L, x, y, t.z);
         sprite(ctx, BARE + slopeSprite(t.s), px, py);
         const tunnel = shown.get(i);
-        if (tunnel) sprite(ctx, inColor(bareTrack(tunnel.dir), pieceColor(analysis.pieceColors.get(tunnelKey(tunnel)), s.time)), px, py);
+        if (tunnel) {
+          sprite(ctx, bareTrack(tunnel.dir), px, py);
+          const color = pieceColor(analysis.pieceColors.get(tunnelKey(tunnel)), s.time);
+          const [a, b] = PIECES[straightPiece(tunnel.dir)];
+          if (color) drawDashes(ctx, L, [...edgeMid(x, y, a), t.z], [...edgeMid(x, y, b), t.z], color);
+        }
         continue;
       }
       const t = tileSlope(H, lvl.w, x, y);
@@ -506,30 +514,15 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         const d = inward(tunnel, i);
         sprite(ctx, TUNNEL_SPRITE + d * 2, px, py);
         const color = pieceColor(analysis.pieceColors.get(tunnelKey(tunnel)), s.time);
-        if (color) {
-          // Colour the sleepers up to the portal, leaving the hillside around it alone.
-          const [ox, oy] = edgeMid(x, y, opp(d));
-          const ax = DY[d] ? SLEEPER_HALF : 0, ay = DX[d] ? SLEEPER_HALF : 0;
-          const mx = x + 0.5, my = y + 0.5;
-          ctx.save();
-          clipPoly(ctx, L, [[ox - ax, oy - ay, t.z], [ox + ax, oy + ay, t.z], [mx + ax, my + ay, t.z], [mx - ax, my - ay, t.z]]);
-          sprite(ctx, inColor(TUNNEL_SPRITE + d * 2, color), px, py);
-          ctx.restore();
-        }
+        // The dashes run up to the portal.
+        if (color) drawDashes(ctx, L, [...edgeMid(x, y, opp(d)), t.z], [x + 0.5, y + 0.5, t.z], color);
         continue;
       }
-      const bits = maskToBits(mask);
-      drawTrackTile(ctx, px, py + t.z * Z, t.s, t.z, bits);
-      // Give each piece sleepers in the colour of the trains that use it: draw
-      // the tile again with recoloured sleepers, only within the piece's strip.
+      drawTrackTile(ctx, px, py + t.z * Z, t.s, t.z, maskToBits(mask));
       for (let p = 0; p < 6; p++) {
         if (!hasPiece(mask, p)) continue;
         const color = pieceColor(analysis.pieceColors.get(i * 6 + p), s.time);
-        if (!color) continue;
-        ctx.save();
-        clipPoly(ctx, L, piecePolygon(lvl, H, x, y, p));
-        drawTrackTile(ctx, px, py + t.z * Z, t.s, t.z, bits, color);
-        ctx.restore();
+        if (color) drawDashes(ctx, L, ...pieceEnds(lvl, H, x, y, p), color);
       }
     }
   }
@@ -618,7 +611,9 @@ function drawGateBlocks(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, fron
       sprite(ctx, BARE, px, py);
       continue;
     }
-    sprite(ctx, inColor(g.dir === 0 || g.dir === 2 ? 1012 : 1011, g.color), px, py);
+    sprite(ctx, g.dir === 0 || g.dir === 2 ? 1012 : 1011, px, py);
+    const [a, b] = PIECES[straightPiece(g.dir)];
+    drawDashes(ctx, L, [...edgeMid(x, y, a), z], [...edgeMid(x, y, b), z], g.color);
   }
 }
 

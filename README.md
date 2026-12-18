@@ -36,8 +36,9 @@ beyond the map and leaving again.
 - The tree and house buttons (keys T and B) cut trees down to stumps and houses
   down to their foundations, to see the track behind them; tap again to bring
   them back.
-- Track that trains run on has its sleepers in the colour of their line. Where
-  lines of different colours join, the sleepers take each colour in turn.
+- Track that trains run on has a dashed line down the middle in the colour of
+  their line. Where lines of different colours join, the dashes take each
+  colour in turn.
 - Each tile holds OpenTTD-style track pieces: two straights and four corner
   diagonals. A tile can hold several pieces: crossings, junctions, or two
   diagonals on opposite corners.
@@ -87,8 +88,9 @@ git clone --depth 1 https://github.com/OpenTTD/OpenGFX.git ../OpenGFX
 npm run build-sprites -- ../OpenGFX
 ```
 
-Trains, and the sleepers of the track they run on, are recoloured with
-OpenTTD's company colour remaps, one per line.
+Trains are recoloured with OpenTTD's company colour remaps, one per line. The
+track keeps OpenGFX's own colours; the dashed line showing which line uses it
+is drawn over it.
 
 The button icons are single-colour SVG line drawings in `src/Icons.tsx`,
 drawn in the button's text colour.

@@ -201,17 +201,6 @@ const BARE_LAND = new Map([
 /** Flat rail along game Y and X, to recolour. */
 const ON_BARE_LAND = [1011, 1012];
 
-// The wooden sleepers of track sprites (palette 0x46..0x71, darkest first),
-// recoloured in each line's colour to show which trains use a piece. The
-// colours are taken from the line's company colour ramp, a little lighter
-// than the sleepers so they stand out; green one step lighter still, off the grass.
-const SLEEPERS = [0x46, 0x68, 0x69, 0x47, 0x70, 0x71];
-const SLEEPER_RAMP = [2, 2, 3, 4, 5, 6];
-const sleeperRemap = (color: string) =>
-  new Map(SLEEPERS.map((from, k) => [from, REMAPS[color][Math.min(7, SLEEPER_RAMP[k] + (color === 'E' ? 1 : 0))]]));
-/** Sprites with track on them: rails, track on slopes, junction ground, and the back of tunnel entrances. */
-const WITH_SLEEPERS = [...Array.from({ length: 1036 - 1005 + 1 }, (_, k) => 1005 + k), 2365, 2367, 2369, 2371];
-
 // Water: palette 0xD9..0xDD, cycled for a gentle shimmer.
 const WATER: Def = [4061, 'sprites/png/terrain/waterfeatures/seashore_temperate.gimp.png', 1, 1, 64, 31, -31, 0];
 const WATER_RAMP = [0xd9, 0xda, 0xdb, 0xdc, 0xdd];
@@ -270,12 +259,6 @@ for (const [color, ramp] of Object.entries(REMAPS)) {
   for (const def of COMPANY) sprites.push(cut(def, `${def[0]}/${color}`, remap));
 }
 for (const n of ON_BARE_LAND) sprites.push(cut(PLAIN.find((d) => d[0] === n)!, `${n}/bare`, BARE_LAND));
-for (const color of Object.keys(REMAPS)) {
-  const remap = sleeperRemap(color);
-  for (const n of WITH_SLEEPERS) sprites.push(cut(PLAIN.find((d) => d[0] === n)!, `${n}/${color}`, remap));
-  // Sleeper and bare land indices don't overlap, so one map does both.
-  for (const n of ON_BARE_LAND) sprites.push(cut(PLAIN.find((d) => d[0] === n)!, `${n}/bare/${color}`, new Map([...BARE_LAND, ...remap])));
-}
 for (let f = 0; f < WATER_RAMP.length; f++) {
   const remap = new Map(WATER_RAMP.map((from, k) => [from, WATER_RAMP[(k + f) % WATER_RAMP.length]]));
   sprites.push(cut(WATER, `${WATER[0]}/${f}`, remap));
@@ -324,7 +307,7 @@ writeFileSync(
 
 \`sprites.png\` holds sprites cut from [OpenGFX](https://github.com/OpenTTD/OpenGFX),
 the free base graphics set for OpenTTD, by \`tools/build-sprites.ts\`. Some are
-recoloured (train company colours, sleepers in line colours, water shimmer); nothing else is
+recoloured (train company colours, water shimmer); nothing else is
 changed. \`sprites.json\` gives each sprite's rectangle in the atlas and its
 offset, keyed by its OpenGFX sprite number; foundations from OpenGFX's extra
 set, which have no base sprite number, are named in \`tools/build-sprites.ts\`.
