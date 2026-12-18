@@ -31,8 +31,14 @@ const SIGNAL_AT = 0.14;
 /** How far to the right of the track a signal stands, in tiles. */
 const SIGNAL_SIDE = 0.3;
 
-/** OpenTTD's SignalOffsets for a signal facing each of the 8 directions, from game +x clockwise. */
-const FACING = [2, 6, 0, 5, 3, 7, 1, 4];
+/**
+ * The sprite (OpenTTD's SignalOffsets) of a signal whose lights face each of
+ * the 8 directions, from game +x clockwise: SE, S, SW, W, NW, N, NE, E. Most
+ * are named for the way their lights face, but SIGNAL_TO_SOUTHEAST (2) and
+ * SIGNAL_TO_NORTHWEST (3) for the way trains go past them: OpenTTD draws 2
+ * for trains heading south-east on track Y, so its lights face north-west.
+ */
+const FACING = [3, 6, 0, 5, 2, 7, 1, 4];
 
 /** Where a signal stands: x and y in tiles, the height and tunnel of the track beside it, and its sprite's facing. */
 export interface SignalSpot {
