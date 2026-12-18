@@ -93,6 +93,8 @@ export interface Scene {
   trees: boolean;
   /** Houses in full, or only their foundations, as when OpenTTD starts building them. */
   buildings: boolean;
+  /** Dashed lines down the track in the colour of the lines that use it. */
+  dashes: boolean;
   /** The land is cut away down to this height, showing the tunnels at it; null shows the whole surface. */
   cut: number | null;
 }
@@ -484,7 +486,7 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         const tunnel = shown.get(i);
         if (tunnel) {
           sprite(ctx, bareTrack(tunnel.dir), px, py);
-          const color = pieceColor(analysis.pieceColors.get(tunnelKey(tunnel)), s.time);
+          const color = s.dashes && pieceColor(analysis.pieceColors.get(tunnelKey(tunnel)), s.time);
           const [a, b] = PIECES[straightPiece(tunnel.dir)];
           if (color) drawDashes(ctx, L, [...edgeMid(x, y, a), t.z], [...edgeMid(x, y, b), t.z], color);
         }
@@ -513,7 +515,7 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         if (!tunnel) continue;
         const d = inward(tunnel, i);
         sprite(ctx, TUNNEL_SPRITE + d * 2, px, py);
-        const color = pieceColor(analysis.pieceColors.get(tunnelKey(tunnel)), s.time);
+        const color = s.dashes && pieceColor(analysis.pieceColors.get(tunnelKey(tunnel)), s.time);
         // The dashes run up to the portal.
         if (color) drawDashes(ctx, L, [...edgeMid(x, y, opp(d)), t.z], [x + 0.5, y + 0.5, t.z], color);
         continue;
@@ -521,7 +523,7 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
       drawTrackTile(ctx, px, py + t.z * Z, t.s, t.z, maskToBits(mask));
       for (let p = 0; p < 6; p++) {
         if (!hasPiece(mask, p)) continue;
-        const color = pieceColor(analysis.pieceColors.get(i * 6 + p), s.time);
+        const color = s.dashes && pieceColor(analysis.pieceColors.get(i * 6 + p), s.time);
         if (color) drawDashes(ctx, L, ...pieceEnds(lvl, H, x, y, p), color);
       }
     }
@@ -613,7 +615,7 @@ function drawGateBlocks(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, fron
     }
     sprite(ctx, g.dir === 0 || g.dir === 2 ? 1012 : 1011, px, py);
     const [a, b] = PIECES[straightPiece(g.dir)];
-    drawDashes(ctx, L, [...edgeMid(x, y, a), z], [...edgeMid(x, y, b), z], g.color);
+    if (s.dashes) drawDashes(ctx, L, [...edgeMid(x, y, a), z], [...edgeMid(x, y, b), z], g.color);
   }
 }
 

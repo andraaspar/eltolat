@@ -39,6 +39,7 @@ beyond the map and leaving again.
 - Track that trains run on has a dashed line down the middle in the colour of
   their line. Where lines of different colours join, the dashes take each
   colour in turn.
+  The dashes button (key L) hides and shows them.
 - Each tile holds OpenTTD-style track pieces: two straights and four corner
   diagonals. A tile can hold several pieces: crossings, junctions, or two
   diagonals on opposite corners.

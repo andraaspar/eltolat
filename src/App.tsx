@@ -19,6 +19,7 @@ import { Board, type Tool } from './Board.tsx';
 import { HEADINGS, type Heading } from './draw.ts';
 import {
   CloseIcon,
+  DashesIcon,
   DepthIcon,
   DynamiteIcon,
   HouseIcon,
@@ -80,12 +81,13 @@ interface Toast {
 
 const PROGRESS_KEY = 'eltolat.progress';
 const SCENERY_KEY = 'eltolat.scenery';
-function loadScenery(): { trees: boolean; buildings: boolean } {
+type Scenery = { trees: boolean; buildings: boolean; dashes: boolean };
+function loadScenery(): Scenery {
   try {
     const v = JSON.parse(localStorage.getItem(SCENERY_KEY) ?? '{}');
-    return { trees: v.trees !== false, buildings: v.buildings !== false };
+    return { trees: v.trees !== false, buildings: v.buildings !== false, dashes: v.dashes !== false };
   } catch {
-    return { trees: true, buildings: true };
+    return { trees: true, buildings: true, dashes: true };
   }
 }
 function loadProgress(): Record<string, number> {
@@ -124,7 +126,7 @@ export function App() {
   const [tool, setTool] = createSignal<Tool>('-');
   const [progress, setProgress] = createSignal(loadProgress());
   const [scenery, setScenery] = createSignal(loadScenery());
-  const toggleScenery = (key: 'trees' | 'buildings') =>
+  const toggleScenery = (key: keyof Scenery) =>
     setScenery((v) => {
       const next = { ...v, [key]: !v[key] };
       localStorage.setItem(SCENERY_KEY, JSON.stringify(next));
@@ -252,6 +254,7 @@ export function App() {
       else if (k === 'r' || k === 'e') setTool('remove');
       else if (k === 't') toggleScenery('trees');
       else if (k === 'b') toggleScenery('buildings');
+      else if (k === 'l') toggleScenery('dashes');
       else if (k === '5' || k === 'pageup') setTool('raise');
       else if (k === '6' || k === 'pagedown') setTool('lower');
     };
@@ -281,6 +284,7 @@ export function App() {
         tool={tool()}
         trees={scenery().trees}
         buildings={scenery().buildings}
+        dashes={scenery().dashes}
         onEdit={edit}
         onProblem={(text) => notify({ kind: 'bad', text }, 2500)}
       />
@@ -306,6 +310,15 @@ export function App() {
           aria-pressed={scenery().buildings ? 'true' : 'false'}
         >
           <HouseIcon />
+        </button>
+        <button
+          class={['round', 'scenery', { off: !scenery().dashes }]}
+          onClick={() => toggleScenery('dashes')}
+          title={scenery().dashes ? 'Hide the dashed lines that show which line uses the track (L)' : 'Show which line uses the track with dashed lines (L)'}
+          aria-label="Show lines on the track"
+          aria-pressed={scenery().dashes ? 'true' : 'false'}
+        >
+          <DashesIcon />
         </button>
       </div>
       <div class="hud top-right">
@@ -544,6 +557,10 @@ export function App() {
             <li>
               The tree and house buttons (keys <b>T</b> and <b>B</b>) cut trees down to stumps and houses down to their foundations, to see the track behind them. Tap
               again to bring them back.
+            </li>
+            <li>
+              Track that trains run on has a dashed line down the middle in the colour of their line. The dashes button (key <b>L</b>) hides
+              and shows them.
             </li>
             <li>Trains cannot turn more than 45° from one piece to the next. A red ✕ marks a joint no train can pass.</li>
             <li>Lines of different colours must never join. Straights can cross, and two diagonals can share opposite corners of a tile.</li>

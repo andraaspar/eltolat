@@ -106,3 +106,19 @@ export const LandIcon = (props: { raise: boolean }) => (
     <path d={props.raise ? 'M18 9 V2.5 M15 5.5 L18 2.5 L21 5.5' : 'M18 2.5 V9 M15 6 L18 9 L21 6'} />
   </Svg>
 );
+
+/** The map (a diamond, as it lies on the screen) in the four corners of the view. */
+export const FitIcon = () => (
+  <Svg>
+    <path d="M3 8 V3 H8 M16 3 H21 V8 M21 16 V21 H16 M8 21 H3 V16" />
+    <path d="M12 8.5 L19 12 L12 15.5 L5 12 Z" />
+  </Svg>
+);
+
+/** Two rails with a dashed line down the middle, as the lines are shown on the track. */
+export const DashesIcon = () => (
+  <Svg>
+    <path class="thin" d="M2 6 H22 M2 18 H22" />
+    <path d="M3.5 12 H6.5 M10.5 12 H13.5 M17.5 12 H20.5" />
+  </Svg>
+);

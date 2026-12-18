@@ -13,6 +13,7 @@ import {
   type State,
 } from './game/core.ts';
 import { drawScene, headingPiece, isCut, layout, pickTile, type Heading, type Hover, type Pick, type Scene } from './draw.ts';
+import { FitIcon } from './Icons.tsx';
 
 export type Tool = Heading | 'tunnel' | 'remove' | 'raise' | 'lower';
 
@@ -26,6 +27,8 @@ interface Props {
   /** Show trees in full (else stumps) and houses in full (else their foundations). */
   trees: boolean;
   buildings: boolean;
+  /** Show which line uses each piece of track with a dashed line in its colour. */
+  dashes: boolean;
   /** A tap changed the track or the ground. */
   onEdit: (state: State) => void;
   /** A tap asked for something the rules don't allow. */
@@ -164,10 +167,11 @@ export function Board(props: Props) {
       tool: props.tool,
       trees: props.trees,
       buildings: props.buildings,
+      dashes: props.dashes,
     }),
     (v) => {
       const newLevel = view?.level !== v.level;
-      view = { level: v.level, state: v.state, analysis: v.analysis, cut: v.cut, trees: v.trees, buildings: v.buildings };
+      view = { level: v.level, state: v.state, analysis: v.analysis, cut: v.cut, trees: v.trees, buildings: v.buildings, dashes: v.dashes };
       tool = v.tool;
       if (newLevel) resetCamera();
     },
@@ -357,7 +361,7 @@ export function Board(props: Props) {
       />
       <Show when={moved()}>
         <button class="fit" onClick={resetCamera} title="Show the whole map" aria-label="Show the whole map">
-          ⤢
+          <FitIcon />
         </button>
       </Show>
     </div>
