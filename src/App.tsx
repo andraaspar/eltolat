@@ -537,7 +537,7 @@ export function App() {
             </li>
             <li>
               Tunnels work as in OpenTTD. With the tunnel tool, tap a slope that runs straight up into a hill: the tunnel goes straight in,
-              level, and comes out at the first tile at the same height, which must slope the other way. It passes under anything. Tunnels at
+              level, and comes out at the first tile at the same height, which must slope the other way. It passes under anything but water. Tunnels at
               the same height can't cross; at different heights they can.
             </li>
             <li>

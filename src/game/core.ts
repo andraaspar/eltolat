@@ -13,6 +13,7 @@
 // an inclined slope, and the tunnel runs straight and level into the hill, at
 // the height of the entrance's foot, to the first tile at that height, which
 // must slope the opposite way. Tunnels at the same height may not cross.
+// Unlike OpenTTD, a tunnel may not run under water.
 
 import {
   F_INVALID,
@@ -296,6 +297,9 @@ export function tunnelPartners(lvl: Level, s: State): Map<number, Tunnel> {
   return m;
 }
 
+/** Whether the tunnel would run right under water (not allowed here, unlike OpenTTD). */
+const underWater = (lvl: Level, t: Tunnel) => t.tiles.some((i) => lvl.terrain[i] === '~');
+
 /** Tunnels at the same height may not cross or overlap, as in OpenTTD. */
 const tunnelsClash = (t: Tunnel, u: Tunnel) => t.z === u.z && t.tiles.some((i) => u.tiles.includes(i));
 
@@ -308,6 +312,7 @@ export function tunnelProblem(lvl: Level, s: State, i: number): string | null {
     if (lvl.terrain[end] === '~') return 'Can’t build on water.';
     if (s.tracks[end]) return end === i ? 'Clear the tile first.' : 'Clear the tile at the other end first.';
   }
+  if (underWater(lvl, t)) return 'A tunnel can’t run under water.';
   if (tunnelsOf(lvl, s).some((u) => tunnelsClash(t, u))) return 'Another tunnel is in the way.';
   return null;
 }
@@ -323,6 +328,7 @@ function tunnelsOk(lvl: Level, s: State, tunnels: Tunnel[]): boolean {
       s.tracks[t.b] === tunnelMask(t.dir) &&
       buildable(lvl, t.a) &&
       buildable(lvl, t.b) &&
+      !underWater(lvl, t) &&
       tunnels.every((u, n) => n === k || !tunnelsClash(t, u)),
   );
 }
@@ -675,7 +681,7 @@ function tunnelSite(lvl: Level, i: number): Tunnel | null {
   if (!sites) {
     sites = lvl.terrain.map((_, k) => {
       const t = tunnelFrom(lvl, lvl.heights, k);
-      return typeof t === 'string' || !buildable(lvl, t.a) || !buildable(lvl, t.b) ? null : t;
+      return typeof t === 'string' || !buildable(lvl, t.a) || !buildable(lvl, t.b) || underWater(lvl, t) ? null : t;
     });
     tunnelSites.set(lvl, sites);
   }

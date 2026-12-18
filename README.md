@@ -20,8 +20,9 @@ beyond the map and leaving again.
 - Tunnels follow OpenTTD: with the tunnel tool (key U), tap a slope that runs
   straight up into a hill. The tunnel runs straight and level into the hill at
   the height of the foot of the slope, and comes out at the first tile at that
-  same height, which must slope the other way. Tunnels at the same height can't
-  cross; tunnels at different heights can. Land can't be lowered into a tunnel,
+  same height, which must slope the other way. Unlike OpenTTD, a tunnel can't
+  run under water. Tunnels at the same height can't cross; tunnels at
+  different heights can. Land can't be lowered into a tunnel,
   and a tunnel entrance can't be terraformed or hold other track.
 - Go deeper (↓) cuts the land away one step of height at a time to show the
   tunnels at that height and the trains in them; go back up (↑) brings it back.
