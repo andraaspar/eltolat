@@ -9,8 +9,13 @@ beyond the map and leaving again.
 
 ## Rules
 
-- Gates on the edge of the map show where trains come in (small letter, arrow
-  pointing in) and where they must leave (capital, arrow pointing out).
+- Gates are blocks of land just outside the map showing where trains come in
+  (small letter, arrow pointing in) and where they must leave (capital, arrow
+  pointing out). Each gate sits at a fixed height that terraforming never
+  changes: track only runs onto it where it crosses the edge of the map at the
+  gate's height, otherwise a red ✕ marks the gap. A level can set a gate's
+  height with `gateHeights`; by default it is the height of the land there as
+  the level starts.
 - Pick a direction (`-` `\` `|` `/`, or keys 1–4) and tap a tile to lay that piece;
   tap it again to take it up. `|` and `-` are corner diagonals: the half of the
   tile you tap picks which one. The dynamite (or right-click) clears a tile.

@@ -520,8 +520,8 @@ export function App() {
           <summary>How to play</summary>
           <ul>
             <li>
-              Trains come onto the map at the arrows with a small letter and must leave by the arrow with the capital of the same colour. Lay track
-              between them.
+              Trains come onto the map at the blocks with a small letter and must leave by the block with the capital of the same colour. Lay track
+              between them. The blocks never move: track must meet each one at its height.
             </li>
             <li>
               Pick a direction from the buttons, then <b>tap</b> a tile to lay track. Tap the same piece again to take it up. For <b>|</b> and{' '}

@@ -3,6 +3,8 @@ import type { LevelDef } from './core.ts';
 // Hand-made levels. See parseLevel in core.ts for the map legend: the outer
 // ring of each map holds the gates, lowercase where trains come in and
 // uppercase where they leave. Heights are corner heights, one digit each.
+// Gates sit at the height of the land beside them unless gateHeights says
+// otherwise, and keep that height whatever the player does to the land.
 // Budgets come from the solver unless a level sets one.
 
 export const LEVELS: LevelDef[] = [

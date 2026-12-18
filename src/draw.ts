@@ -14,12 +14,12 @@ import {
   isTunnel,
   MID,
   opp,
-  OUTSIDE,
   PIECES,
   straightPiece,
   tunnelKey,
   type Analysis,
   type Dir,
+  type Gate,
   type Level,
   type PathPoint,
   type Point,
@@ -125,7 +125,7 @@ const layouts = new WeakMap<Level, Layout>();
 export function layout(lvl: Level): Layout {
   let L = layouts.get(lvl);
   if (!L) {
-    const top = Math.max(...lvl.heights) * Z;
+    const top = Math.max(...lvl.heights, ...lvl.gates.map((g) => g.z)) * Z;
     L = {
       width: ((lvl.w + lvl.h) * TILE_W) / 2 + 2 * MARGIN_X,
       height: ((lvl.w + lvl.h) * TILE_H) / 2 + TOP + top + BOTTOM,
@@ -525,12 +525,17 @@ function fillPoly(ctx: CanvasRenderingContext2D, L: Layout, pts: Point3[], fill:
   ctx.fill();
 }
 
+/** How far down the cut faces of the land go, below height 0. */
+const BASE = -1.5;
+const FACE_X = '#6e5434'; // faces turned to the lower right (+x)
+const FACE_Y = '#574129'; // faces turned to the lower left (+y)
+
 /** The cut faces of the land along the two front edges of the map. */
 function drawSkirt(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
   const { level: lvl } = s;
   const H = cutHeights(s.state.heights, s.cut);
   const W1 = lvl.w + 1;
-  const base = -1.5;
+  const base = BASE;
   const face = (pts: [number, number][], fill: string) => {
     ctx.beginPath();
     for (const [cx, cy] of pts) ctx.lineTo(...project(L, cx, cy, H[cy * W1 + cx]));
@@ -539,8 +544,8 @@ function drawSkirt(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
     ctx.fillStyle = fill;
     ctx.fill();
   };
-  face(Array.from({ length: lvl.h + 1 }, (_, k) => [lvl.w, k] as [number, number]), '#6e5434');
-  face(Array.from({ length: lvl.w + 1 }, (_, k) => [k, lvl.h] as [number, number]), '#574129');
+  face(Array.from({ length: lvl.h + 1 }, (_, k) => [lvl.w, k] as [number, number]), FACE_X);
+  face(Array.from({ length: lvl.w + 1 }, (_, k) => [k, lvl.h] as [number, number]), FACE_Y);
   // Strata lines.
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.18)';
   ctx.lineWidth = 1;
@@ -554,7 +559,8 @@ function drawSkirt(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
 }
 
 // ---------------------------------------------------------------------------
-// Gates: a stretch of track leading off the map, fading out, and an arrow.
+// Gates: a block of land just outside the map at the gate's own height, with
+// track on top fading out away from the map, and an arrow.
 
 const fadeCache = new Map<string, HTMLCanvasElement>();
 
@@ -573,7 +579,8 @@ function fadedTrack(name: number, d: Dir): { canvas: HTMLCanvasElement; ox: numb
     const mid = (e: Dir): Point => [(MID[e][0] - MID[e][1]) * 16 - ox, 16 + (MID[e][0] + MID[e][1]) * 8 - oy];
     const [x0, y0] = mid(opp(d)), [x1, y1] = mid(d);
     const grad = g.createLinearGradient(x0, y0, x1, y1);
-    grad.addColorStop(0, 'rgba(0,0,0,0.9)');
+    grad.addColorStop(0, 'rgba(0,0,0,1)');
+    grad.addColorStop(0.3, 'rgba(0,0,0,1)');
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     g.globalCompositeOperation = 'destination-in';
     g.fillStyle = grad;
@@ -583,12 +590,50 @@ function fadedTrack(name: number, d: Dir): { canvas: HTMLCanvasElement; ox: numb
   return { canvas: c, ox, oy };
 }
 
-function drawGateTrack(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, front: boolean) {
-  const { level: lvl } = s;
-  for (const g of lvl.gates) {
-    if ((g.dir === 1 || g.dir === 2) !== front) continue;
-    const z = edgeZ(lvl, cutHeights(s.state.heights, s.cut), g.x, g.y, g.dir);
-    const [px, py] = project(L, g.x + DX[g.dir], g.y + DY[g.dir], z);
+/** Height a gate's block shows at: its own, or where the land is cut away. */
+const gateTop = (g: Gate, cut: number | null) => (cut === null ? g.z : Math.min(g.z, cut));
+
+/** The gate blocks behind the map (front false) or in front of it (front true), back to front. */
+function drawGateBlocks(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, front: boolean) {
+  const gates = s.level.gates.filter((g) => (g.dir === 1 || g.dir === 2) === front);
+  gates.sort((a, b) => a.x + DX[a.dir] + a.y + DY[a.dir] - (b.x + DX[b.dir] + b.y + DY[b.dir]));
+  for (const g of gates) {
+    const x = g.x + DX[g.dir], y = g.y + DY[g.dir];
+    const z = gateTop(g, s.cut);
+    const quad = (pts: Point3[], fill: string) => {
+      ctx.beginPath();
+      for (const p of pts) ctx.lineTo(...project(L, ...p));
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    };
+    // The two faces turned to the viewer, down to the foot of the land, with strata lines.
+    quad([[x + 1, y, z], [x + 1, y + 1, z], [x + 1, y + 1, BASE], [x + 1, y, BASE]], FACE_X);
+    quad([[x, y + 1, z], [x + 1, y + 1, z], [x + 1, y + 1, BASE], [x, y + 1, BASE]], FACE_Y);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.18)';
+    ctx.lineWidth = 1;
+    for (let k = Math.floor(z * 2) / 2; k >= BASE; k -= 0.5) {
+      ctx.beginPath();
+      ctx.moveTo(...project(L, x + 1, y, k));
+      ctx.lineTo(...project(L, x + 1, y + 1, k));
+      ctx.lineTo(...project(L, x, y + 1, k));
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(...project(L, x + 1, y, z));
+    ctx.lineTo(...project(L, x + 1, y + 1, z));
+    ctx.lineTo(...project(L, x, y + 1, z));
+    ctx.moveTo(...project(L, x + 1, y + 1, z));
+    ctx.lineTo(...project(L, x + 1, y + 1, BASE));
+    ctx.stroke();
+    // The top: grass and track, or bare land where it is cut away.
+    const [px, py] = project(L, x, y, z);
+    if (z < g.z) {
+      sprite(ctx, BARE, px, py);
+      continue;
+    }
+    sprite(ctx, GRASS, px, py);
     const { canvas, ox, oy } = fadedTrack(g.dir === 0 || g.dir === 2 ? 1012 : 1011, g.dir);
     ctx.drawImage(canvas, Math.round(px) + ox, Math.round(py) + oy);
   }
@@ -596,12 +641,11 @@ function drawGateTrack(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, front
 
 function drawGateMarks(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
   const { level: lvl, analysis } = s;
-  const V = cutHeights(s.state.heights, s.cut);
   lvl.gates.forEach((g, gi) => {
-    const z = edgeZ(lvl, V, g.x, g.y, g.dir);
+    const z = gateTop(g, s.cut);
     const [mx, my] = edgeMid(g.x, g.y, g.dir);
     const ox = DX[g.dir], oy = DY[g.dir];
-    // An arrow lying on the ground just off the map, pointing the way trains go.
+    // An arrow lying on the gate's block, pointing the way trains go.
     const sign = g.out ? 1 : -1;
     const at = (along: number, side: number) =>
       project(L, mx + ox * (0.42 + along * sign) + -oy * side, my + oy * (0.42 + along * sign) + ox * side, z);
@@ -878,10 +922,10 @@ function trainThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, path: P
   const u = (time + seed * 1.9) % (run + gap);
   if (u > run) return;
   const tail = u * speed;
-  // Fade in and out over the stretch beyond the edge of the map.
+  // Fade in and out over the far end of the gate's block.
   const fade = (fx: number, fy: number) => {
     const o = Math.max(-fx, fx - lvl.w, -fy, fy - lvl.h, 0);
-    return Math.min(1, Math.max(0, (OUTSIDE - 0.5 - o) / (OUTSIDE - 0.9)));
+    return Math.min(1, Math.max(0, (1 - o) / 0.6));
   };
   for (let k = 0; k < CARS; k++) {
     const mid = tail + (k + 0.5) * CAR;
@@ -1017,10 +1061,10 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene) {
   const L = layout(s.level);
   if (!atlasReady) return;
   ctx.imageSmoothingEnabled = false;
-  drawGateTrack(ctx, s, L, false);
+  drawGateBlocks(ctx, s, L, false);
   drawGround(ctx, s, L);
   drawSkirt(ctx, s, L);
-  drawGateTrack(ctx, s, L, true);
+  drawGateBlocks(ctx, s, L, true);
 
   const things: Thing[] = [];
   sceneryThings(ctx, s, L, things);

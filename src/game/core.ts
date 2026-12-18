@@ -7,7 +7,9 @@
 // OpenTTD's rules for slopes, foundations and terraforming (see terrain.ts).
 //
 // Trains come in from beyond the map at an entry gate on its edge and must
-// leave by the exit gate of the same colour.
+// leave by the exit gate of the same colour. A gate is a block of land just
+// outside the map whose height never changes: track meets it only where it
+// crosses the edge of the map at that height.
 //
 // Tunnels follow OpenTTD's rules (tunnelbridge_cmd.cpp): an entrance sits on
 // an inclined slope, and the tunnel runs straight and level into the hill, at
@@ -74,6 +76,8 @@ export interface Gate {
   dir: Dir;
   /** Trains leave the map here; otherwise they come in. */
   out: boolean;
+  /** Height of the gate, in height steps. Fixed: terraforming never moves it. */
+  z: number;
 }
 
 export interface LevelDef {
@@ -87,6 +91,11 @@ export interface LevelDef {
   map: string[];
   /** Corner heights, one digit each: one more row and column than the map has tiles. All 1 if left out. */
   heights?: string[];
+  /**
+   * Gate heights by the gate's letter as on the map (`a`, `A`, ...). A gate
+   * left out sits at the height where the land meets it as the level starts.
+   */
+  gateHeights?: Record<string, number>;
   budget?: number;
 }
 
@@ -179,7 +188,7 @@ export function parseLevel(def: LevelDef): Level {
       const dir: Dir = r === 0 ? N : r === h + 1 ? S : c === 0 ? W : E;
       const x = Math.min(w - 1, Math.max(0, c - 1)), y = Math.min(h - 1, Math.max(0, r - 1));
       gateAt.set(edgeKey({ w }, x, y, dir), gates.length);
-      gates.push({ color: ch.toUpperCase(), x, y, dir, out: ch === ch.toUpperCase() });
+      gates.push({ color: ch.toUpperCase(), x, y, dir, out: ch === ch.toUpperCase(), z: 0 });
     }
   }
   const heights = new Uint8Array((w + 1) * (h + 1)).fill(1);
@@ -188,6 +197,13 @@ export function parseLevel(def: LevelDef): Level {
       throw new Error(`Level ${def.name}: heights must be ${w + 1} x ${h + 1}`);
     }
     for (let y = 0; y <= h; y++) for (let x = 0; x <= w; x++) heights[y * (w + 1) + x] = Number(def.heights[y][x]);
+  }
+  for (const g of gates) {
+    const letter = g.out ? g.color : g.color.toLowerCase();
+    g.z = def.gateHeights?.[letter] ?? edgeZ({ w }, heights, g.x, g.y, g.dir);
+  }
+  for (const k in def.gateHeights ?? {}) {
+    if (!gates.some((g) => (g.out ? g.color : g.color.toLowerCase()) === k)) throw new Error(`Level ${def.name}: no gate ${k} for its height`);
   }
   const colors = [...new Set(gates.map((g) => g.color))].sort();
   const pairs: Level['pairs'] = {};
@@ -222,6 +238,7 @@ export function levelProblems(lvl: Level): string[] {
   }
   for (const g of lvl.gates) {
     if (!buildable(lvl, g.y * lvl.w + g.x)) out.push(`gate ${g.color} at ${g.x},${g.y} opens onto a tile that can't be built on`);
+    if (!Number.isInteger(g.z) || g.z < 0 || g.z > MAX_HEIGHT) out.push(`gate ${g.color} at ${g.x},${g.y} has a bad height ${g.z}`);
   }
   return out;
 }
@@ -230,7 +247,7 @@ export function levelProblems(lvl: Level): string[] {
 // Building and terraforming
 
 /** Height of the track where it crosses edge d of tile (x, y): the higher corner of that edge, as in OpenTTD. */
-export function edgeZ(lvl: Level, H: Heights, x: number, y: number, d: Dir): number {
+export function edgeZ(lvl: { w: number }, H: Heights, x: number, y: number, d: Dir): number {
   const W1 = lvl.w + 1;
   const n = H[y * W1 + x], e = H[y * W1 + x + 1], s = H[(y + 1) * W1 + x + 1], w = H[(y + 1) * W1 + x];
   return d === N ? Math.max(n, e) : d === E ? Math.max(e, s) : d === S ? Math.max(s, w) : Math.max(w, n);
@@ -455,11 +472,12 @@ function moves(tracks: Tracks, tunnels: Map<number, Tunnel>, i: number, entry: D
  * other gates it can leave by (with the last step that got there) and every
  * piece it can run over, as tile * 6 + piece (see tunnelKey for tunnels).
  */
-export function explore(lvl: Level, tracks: Tracks, tunnels: Map<number, Tunnel>, gi: number) {
+export function explore(lvl: Level, s: State, tunnels: Map<number, Tunnel>, gi: number) {
+  const { tracks, heights } = s;
   const seen = new Set<number>();
   const reached = new Map<number, Step>();
   const used = new Set<number>();
-  const queue = [arrival(lvl.gates[gi])];
+  const queue = gateMeets(lvl, heights, lvl.gates[gi]) ? [arrival(lvl.gates[gi])] : [];
   while (queue.length) {
     const { x, y, entry, v, step } = queue.shift()!;
     const i = y * lvl.w + x;
@@ -476,12 +494,15 @@ export function explore(lvl: Level, tracks: Tracks, tunnels: Map<number, Tunnel>
         queue.push({ x: nx, y: ny, entry: opp(exit), v: nv, step: next });
       } else {
         const gj = lvl.gateAt.get(edgeKey(lvl, jx, jy, exit));
-        if (gj !== undefined && gj !== gi && turnOk(nv, outward(exit)) && !reached.has(gj)) reached.set(gj, next);
+        if (gj !== undefined && gj !== gi && turnOk(nv, outward(exit)) && gateMeets(lvl, heights, lvl.gates[gj]) && !reached.has(gj)) reached.set(gj, next);
       }
     }
   }
   return { reached, used };
 }
+
+/** Whether the land meets gate g at the gate's height, so track can run onto it. */
+export const gateMeets = (lvl: Level, H: Heights, g: Gate) => edgeZ(lvl, H, g.x, g.y, g.dir) === g.z;
 
 const edgeMid = (x: number, y: number, d: Dir): Point => [x + 0.5 + MID[d][0] / 2, y + 0.5 + MID[d][1] / 2];
 
@@ -525,7 +546,7 @@ function stepsToPath(lvl: Level, H: Heights, last: Step): PathPoint[] {
 
 /**
  * Places where a piece visibly meets the next tile but no train can pass:
- * a 90 degree kink.
+ * a 90 degree kink, or track that reaches a gate at the wrong height.
  */
 export function findBreaks(lvl: Level, s: State, tunnels: Map<number, Tunnel>): Point3[] {
   const { tracks } = s;
@@ -555,6 +576,10 @@ export function findBreaks(lvl: Level, s: State, tunnels: Map<number, Tunnel>): 
         if (touching && !ok) breaks.set(`${Math.min(i, j)}:${Math.max(i, j)}`, [...edgeMid(x, y, e), edgeZ(lvl, s.heights, x, y, e)]);
       }
     }
+  }
+  for (const g of lvl.gates) {
+    if (gateMeets(lvl, s.heights, g) || !moves(tracks, tunnels, g.y * lvl.w + g.x, g.dir).length) continue;
+    breaks.set(`gate:${g.x},${g.y},${g.dir}`, [...edgeMid(g.x, g.y, g.dir), Math.max(g.z, edgeZ(lvl, s.heights, g.x, g.y, g.dir))]);
   }
   return [...breaks.values()];
 }
@@ -589,7 +614,7 @@ export function analyze(lvl: Level, s: State, budget: number): Analysis {
   const paths: Record<string, PathPoint[]> = {};
   const tunnels = tunnelPartners(lvl, s);
   lvl.gates.forEach((g, gi) => {
-    const { reached, used } = explore(lvl, s.tracks, tunnels, gi);
+    const { reached, used } = explore(lvl, s, tunnels, gi);
     for (const k of used) {
       if (!pieceColors.has(k)) pieceColors.set(k, new Set());
       pieceColors.get(k)!.add(g.color);
@@ -695,6 +720,8 @@ function route(lvl: Level, color: string, base: Tracks, edgeCost: (eid: number) 
   const others = tunnelsOf(lvl, { tracks: base, heights: lvl.heights });
   type Node = Head & { cost: number; step: SolverStep | null; done: boolean };
   const heap = new Heap<Node>();
+  // The solver never terraforms: a gate the land doesn't meet can't be used.
+  if (!gateMeets(lvl, lvl.heights, lvl.gates[entry]) || !gateMeets(lvl, lvl.heights, goal)) return undefined;
   heap.push({ ...arrival(lvl.gates[entry]), step: null, cost: 0, done: false });
   while (heap.size) {
     const node = heap.pop();
