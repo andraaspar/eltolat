@@ -16,6 +16,8 @@ interface Props {
 /** Pointer travel, in CSS pixels, past which a press is a pan, not a tap. */
 const TAP_SLOP = { mouse: 5, touch: 12 };
 const MAX_ZOOM = 4;
+/** Screen pixels per sprite pixel past which zooming in stops, on large screens. */
+const MAX_SCALE = 6;
 
 interface Pt {
   x: number;
@@ -38,28 +40,65 @@ function tapAction(level: Level, tracks: Tracks, hit: Pick, tool: Tool, button: 
   return { x: hit.x, y: hit.y, piece, removing: hasPiece(tracks[i], piece) };
 }
 
+/** Margins, in CSS pixels, that the floating buttons cover: the map is fitted inside them. */
+interface Insets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+function readInsets(el: HTMLElement): Insets {
+  const cs = getComputedStyle(el);
+  const px = (name: string) => parseFloat(cs.getPropertyValue(name)) || 0;
+  return { top: px('--inset-top'), right: px('--inset-right'), bottom: px('--inset-bottom'), left: px('--inset-left') };
+}
+
 export function Board(props: Props) {
   let canvas!: HTMLCanvasElement;
   // Latest props for the animation loop and handlers, which run outside Solid's tracking.
   let view: Omit<Scene, 'hover' | 'time'> | null = null;
   let tool: Tool = '-';
   let mouse: { pick: Pick; button: number } | null = null;
-  /** Camera: zoom 1 shows the whole map; c is the world point at the centre. */
+  /** Camera: zoom 1 fits the whole map; c is the world point at the centre of the free area. */
   let zoom = 1;
   let c: Pt = { x: 0, y: 0 };
+  let insets: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
   const [zoomed, setZoomed] = createSignal(false);
   const pointers = new Map<number, Pt>();
   let gesture: Gesture = null;
 
   const world = () => layout(view!.level);
 
+  /** The part of the canvas the buttons leave free, in CSS pixels, and the zoom-1 scale that fits the map in it. */
+  function frame() {
+    const L = world();
+    const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    const w = Math.max(40, cw - insets.left - insets.right);
+    const h = Math.max(40, ch - insets.top - insets.bottom);
+    return {
+      w,
+      h,
+      cx: insets.left + w / 2,
+      cy: insets.top + h / 2,
+      fit: Math.min(w / L.width, h / L.height),
+    };
+  }
+
+  /** How far zoom can go: up to MAX_ZOOM, less where the fitted map is already large. */
+  const maxZoom = () => Math.max(1.5, Math.min(MAX_ZOOM, MAX_SCALE / frame().fit));
+  const clampZoom = (z: number) => Math.min(maxZoom(), Math.max(1, z));
+
   function setCamera(z: number, center: Pt) {
     const L = world();
-    zoom = Math.min(MAX_ZOOM, Math.max(1, z));
-    const hw = L.width / 2 / zoom, hh = L.height / 2 / zoom;
+    const F = frame();
+    zoom = clampZoom(z);
+    const k = F.fit * zoom;
+    // Half the free area, in world pixels; a map smaller than it stays centred.
+    const hw = F.w / 2 / k, hh = F.h / 2 / k;
     c = {
-      x: Math.min(L.width - hw, Math.max(hw, center.x)),
-      y: Math.min(L.height - hh, Math.max(hh, center.y)),
+      x: hw >= L.width / 2 ? L.width / 2 : Math.min(L.width - hw, Math.max(hw, center.x)),
+      y: hh >= L.height / 2 ? L.height / 2 : Math.min(L.height - hh, Math.max(hh, center.y)),
     };
     setZoomed(zoom > 1.001);
   }
@@ -78,17 +117,23 @@ export function Board(props: Props) {
     },
   );
 
-  /** Client point -> point on the canvas in world pixels at zoom 1. */
-  const toBase = (p: Pt): Pt => {
-    const L = world();
+  /** Client point -> point on the canvas, in CSS pixels. */
+  const toLocal = (p: Pt): Pt => {
     const r = canvas.getBoundingClientRect();
-    return { x: ((p.x - r.left) / r.width) * L.width, y: ((p.y - r.top) / r.height) * L.height };
+    return { x: p.x - r.left, y: p.y - r.top };
   };
   /** Client point -> world pixels, through the camera. */
   const toWorld = (p: Pt): Pt => {
-    const L = world();
-    const b = toBase(p);
-    return { x: c.x + (b.x - L.width / 2) / zoom, y: c.y + (b.y - L.height / 2) / zoom };
+    const F = frame();
+    const l = toLocal(p);
+    const k = F.fit * zoom;
+    return { x: c.x + (l.x - F.cx) / k, y: c.y + (l.y - F.cy) / k };
+  };
+  /** The camera centre that puts world point `w` under local point `l` at zoom `z`. */
+  const centerFor = (w: Pt, l: Pt, z: number): Pt => {
+    const F = frame();
+    const k = F.fit * z;
+    return { x: w.x - (l.x - F.cx) / k, y: w.y - (l.y - F.cy) / k };
   };
   const pickAt = (p: Pt) => {
     const w = toWorld(p);
@@ -98,46 +143,54 @@ export function Board(props: Props) {
   onSettled(() => {
     const ctx = canvas.getContext('2d')!;
     const start = performance.now();
-    let frame = 0;
+    let raf = 0;
     const loop = () => {
-      frame = requestAnimationFrame(loop);
+      raf = requestAnimationFrame(loop);
       if (!view) return;
       const dpr = window.devicePixelRatio || 1;
-      const L = world();
-      const scale = (canvas.clientWidth * dpr) / L.width;
-      const w = Math.round(L.width * scale), h = Math.round(L.height * scale);
+      const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
       }
-      const k = scale * zoom;
+      const F = frame();
+      const k = F.fit * zoom * dpr;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      ctx.setTransform(k, 0, 0, k, w / 2 - c.x * k, h / 2 - c.y * k);
+      ctx.setTransform(k, 0, 0, k, F.cx * dpr - c.x * k, F.cy * dpr - c.y * k);
       const hover = mouse && !gesture ? tapAction(view.level, view.tracks, mouse.pick, tool, mouse.button) : null;
       drawScene(ctx, { ...view, hover, time: (performance.now() - start) / 1000 });
     };
     loop();
 
+    // Keep the camera inside the map when the window, or the free area, changes size.
+    const onResize = () => {
+      insets = readInsets(canvas);
+      if (view) setCamera(zoom, c);
+    };
+    onResize();
+    const ro = new ResizeObserver(onResize);
+    ro.observe(canvas);
+    window.addEventListener('resize', onResize);
+
     // Wheel and Safari's gesture events need non-passive listeners.
     const onWheel = (e: WheelEvent) => {
-      // Zooming out from the whole map scrolls the page instead.
-      if (!view || (zoom <= 1 && e.deltaY > 0)) return;
       e.preventDefault();
+      if (!view) return;
       const p = { x: e.clientX, y: e.clientY };
       const before = toWorld(p);
-      const L = world();
-      const b = toBase(p);
-      const z = Math.min(MAX_ZOOM, Math.max(1, zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025))));
+      const z = clampZoom(zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025)));
       // Keep the point under the cursor where it is.
-      setCamera(z, { x: before.x - (b.x - L.width / 2) / z, y: before.y - (b.y - L.height / 2) / z });
+      setCamera(z, centerFor(before, toLocal(p), z));
     };
     const stop = (e: Event) => e.preventDefault();
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('gesturestart', stop);
     canvas.addEventListener('gesturechange', stop);
     return () => {
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      window.removeEventListener('resize', onResize);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('gesturestart', stop);
       canvas.removeEventListener('gesturechange', stop);
@@ -185,21 +238,20 @@ export function Board(props: Props) {
     if (e.pointerType === 'mouse') mouse = { pick: pickAt(p), button: e.buttons & 2 ? 2 : 0 };
     if (!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, p);
-    const L = world();
     if (gesture?.kind === 'press' && gesture.id === e.pointerId) {
       if (Math.hypot(p.x - gesture.start.x, p.y - gesture.start.y) > gesture.slop) {
         gesture = { kind: 'pan', id: e.pointerId, start: gesture.start, c0: { ...c } };
       }
     }
     if (gesture?.kind === 'pan' && gesture.id === e.pointerId) {
-      const a = toBase(gesture.start), b = toBase(p);
-      setCamera(zoom, { x: gesture.c0.x - (b.x - a.x) / zoom, y: gesture.c0.y - (b.y - a.y) / zoom });
+      const k = frame().fit * zoom;
+      setCamera(zoom, { x: gesture.c0.x - (p.x - gesture.start.x) / k, y: gesture.c0.y - (p.y - gesture.start.y) / k });
     } else if (gesture?.kind === 'pinch' && pointers.size >= 2) {
       const [a, b] = [...pointers.values()];
-      const z = Math.min(MAX_ZOOM, Math.max(1, (gesture.z0 * Math.hypot(a.x - b.x, a.y - b.y)) / gesture.d0));
-      const mid = toBase({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      const z = clampZoom((gesture.z0 * Math.hypot(a.x - b.x, a.y - b.y)) / gesture.d0);
+      const mid = toLocal({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
       // Keep the world point that started under the fingers under them.
-      setCamera(z, { x: gesture.anchor.x - (mid.x - L.width / 2) / z, y: gesture.anchor.y - (mid.y - L.height / 2) / z });
+      setCamera(z, centerFor(gesture.anchor, mid, z));
     }
   };
 
@@ -217,7 +269,6 @@ export function Board(props: Props) {
       <canvas
         ref={canvas}
         class={['board', { removing: props.tool === 'remove', zoomed: zoomed() }]}
-        style={{ 'aspect-ratio': `${layout(props.level).width} / ${layout(props.level).height}` }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

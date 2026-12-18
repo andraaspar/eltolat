@@ -6,7 +6,7 @@ import type { LevelDef } from './core.ts';
 export const LEVELS: LevelDef[] = [
   {
     name: 'First line',
-    hint: 'Pick a direction under the map, then tap tiles to lay track from one station to the other.',
+    hint: 'Pick a track direction from the buttons, then tap tiles to lay track from one station to the other.',
     map: [
       '........',
       '.a......',
