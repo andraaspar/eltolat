@@ -2,7 +2,7 @@
 
 `sprites.png` holds sprites cut from [OpenGFX](https://github.com/OpenTTD/OpenGFX),
 the free base graphics set for OpenTTD, by `tools/build-sprites.ts`. Some are
-recoloured (train company colours, water shimmer); nothing else is
+recoloured (train company colours, sleepers in line colours, water shimmer); nothing else is
 changed. `sprites.json` gives each sprite's rectangle in the atlas and its
 offset, keyed by its OpenGFX sprite number; foundations from OpenGFX's extra
 set, which have no base sprite number, are named in `tools/build-sprites.ts`.
