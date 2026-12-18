@@ -30,7 +30,11 @@ beyond the map and leaving again.
   different heights can. Land can't be lowered into a tunnel,
   and a tunnel entrance can't be terraformed or hold other track.
 - Bridges follow OpenTTD too: with the bridge tool (key H), tap the tiles for
-  its two heads, in one row or column, and the bridge is built. Unlike OpenTTD
+  its two heads, in one row or column, and the bridge is built. Once the first
+  head is tapped it pulses, and the tiles where the other head can go are
+  marked green. On a touch screen, holding a finger down shows the bridge
+  that letting go would build, and each tap shows for a moment what it built or why
+  it couldn't. Unlike OpenTTD
   there is just one kind of bridge, which trains cross at full speed. Its price
   follows its length and its height above the land, and spans over water cost
   more (see below). Its look follows its length: a steel

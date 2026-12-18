@@ -586,7 +586,7 @@ export function App() {
               the same height can't cross; at different heights they can.
             </li>
             <li>
-              Bridges work as in OpenTTD too. With the bridge tool (<b>H</b>), tap the tiles for both ends, in one row or column. The
+              Bridges work as in OpenTTD too. With the bridge tool (<b>H</b>), tap the tiles for both ends, in one row or column: after the first, the tiles where the other end can go are marked green. The
               longer and higher a bridge, the more it costs, and spans over water cost extra; trains cross every bridge at full speed. On flat land a head is a ramp up to the deck; on a
               slope rising away from the bridge it is level with it. Both heads must be at the same height and the deck must clear the land
               under it. Water, track and tunnel entrances can be under a bridge; bridges can't cross. Tap a head with the bridge tool or the

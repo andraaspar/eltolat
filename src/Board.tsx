@@ -12,6 +12,7 @@ import {
   tunnelMask,
   tunnelProblem,
   type Analysis,
+  type Bridge,
   type Level,
   type State,
 } from './game/core.ts';
@@ -49,6 +50,8 @@ const TAP_SLOP = { mouse: 5, touch: 12 };
 const MAX_ZOOM = 4;
 /** Screen pixels per sprite pixel past which zooming in stops, on large screens. */
 const MAX_SCALE = 6;
+/** Seconds a tap with the bridge tool on a touch screen stays drawn, fading out. */
+const FLASH_TIME = 1.2;
 
 interface Pt {
   x: number;
@@ -56,7 +59,7 @@ interface Pt {
 }
 
 type Gesture =
-  | { kind: 'press'; id: number; start: Pt; button: number; slop: number }
+  | { kind: 'press'; id: number; start: Pt; button: number; slop: number; touch: boolean }
   | { kind: 'pan'; id: number; start: Pt; c0: Pt }
   | { kind: 'pinch'; d0: number; z0: number; anchor: Pt }
   | null;
@@ -119,6 +122,21 @@ function tapAction(
   return { kind: 'piece', x: hit.x, y: hit.y, piece, removing, problem: removing ? null : buildProblem(level, state, i, piece) };
 }
 
+/** Every bridge that can be built from head `start`: along its row and its column. */
+function bridgesFrom(level: Level, state: State, start: number): Bridge[] {
+  const sx = start % level.w, sy = Math.floor(start / level.w);
+  const others = [
+    ...Array.from({ length: level.w }, (_, x) => sy * level.w + x),
+    ...Array.from({ length: level.h }, (_, y) => y * level.w + sx),
+  ].filter((j) => j !== start);
+  const out: Bridge[] = [];
+  for (const j of others) {
+    const b = bridgeShape(level, state.heights, start, j);
+    if (typeof b !== 'string' && newBridgeProblem(level, state, start, j) === null) out.push(b);
+  }
+  return out;
+}
+
 /** Margins, in CSS pixels, that the floating buttons cover: the map is fitted inside them. */
 interface Insets {
   top: number;
@@ -136,11 +154,15 @@ function readInsets(el: HTMLElement): Insets {
 export function Board(props: Props) {
   let canvas!: HTMLCanvasElement;
   // Latest props for the animation loop and handlers, which run outside Solid's tracking.
-  let view: Omit<Scene, 'hover' | 'time' | 'trains' | 'signals'> | null = null;
+  let view: Omit<Scene, 'hover' | 'bridgePick' | 'flash' | 'time' | 'trains' | 'signals'> | null = null;
   /** The trains and signals, run on from frame to frame. */
   const traffic = new Traffic();
   let tool: Tool = '-';
   let bridgeStart: number | null = null;
+  /** The head tapped first and the bridges that can be built from it, kept for drawing. */
+  let bridgePick: Scene['bridgePick'] = null;
+  /** The last bridge tap on a touch screen, drawn for a moment as hover would show it with a mouse. */
+  let flash: { hover: Hover; at: number } | null = null;
   let mouse: { client: Pt; button: number } | null = null;
   /** Camera: zoom 1 fits the whole map; c is the world point at the centre of the free area. */
   let zoom = 1;
@@ -208,7 +230,11 @@ export function Board(props: Props) {
       view = { level: v.level, state: v.state, analysis: v.analysis, cut: v.cut, trees: v.trees, buildings: v.buildings, dashes: v.dashes };
       tool = v.tool;
       bridgeStart = v.bridgeStart;
-      if (newLevel) resetCamera();
+      bridgePick = v.bridgeStart === null ? null : { start: v.bridgeStart, ends: bridgesFrom(v.level, v.state, v.bridgeStart) };
+      if (newLevel) {
+        flash = null;
+        resetCamera();
+      }
     },
   );
 
@@ -258,9 +284,26 @@ export function Board(props: Props) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, w, h);
       ctx.setTransform(k, 0, 0, k, F.cx * dpr - c.x * k, F.cy * dpr - c.y * k);
-      // Pick again each frame: the ground under the pointer may have moved.
-      const hover = mouse && !gesture ? tapAction(view.level, view.state, view.analysis, view.cut, pickAt(mouse.client), tool, mouse.button, bridgeStart) : null;
-      drawScene(ctx, { ...view, hover, time: (now - start) / 1000, trains: traffic.trainViews, signals: traffic.signals });
+      // Pick again each frame: the ground under the pointer may have moved. With no
+      // mouse, a finger held down with the bridge tool shows what letting go would do.
+      const pointer =
+        mouse && !gesture
+          ? mouse
+          : gesture?.kind === 'press' && gesture.touch && tool === 'bridge'
+            ? { client: pointers.get(gesture.id) ?? gesture.start, button: 0 }
+            : null;
+      const hover = pointer ? tapAction(view.level, view.state, view.analysis, view.cut, pickAt(pointer.client), tool, pointer.button, bridgeStart) : null;
+      const age = flash ? (now - flash.at) / 1000 : Infinity;
+      if (age >= FLASH_TIME) flash = null;
+      drawScene(ctx, {
+        ...view,
+        hover,
+        bridgePick,
+        flash: flash && !hover ? { hover: flash.hover, alpha: Math.min(1, 2 * (1 - age / FLASH_TIME)) } : null,
+        time: (now - start) / 1000,
+        trains: traffic.trainViews,
+        signals: traffic.signals,
+      });
     };
     loop();
 
@@ -309,7 +352,7 @@ export function Board(props: Props) {
     gesture = { kind: 'pan', id, start: pointers.get(id)!, c0: { ...c } };
   }
 
-  function tap(p: Pt, button: number) {
+  function tap(p: Pt, button: number, touch: boolean) {
     if (!view) return;
     const { level, state, analysis, cut } = view;
     const hit = pickAt(p);
@@ -326,13 +369,18 @@ export function Board(props: Props) {
     if (!act) return;
     if (act.kind === 'bridge') {
       const i = act.y * level.w + act.x;
+      // With no hover to show it beforehand, show what the tap did, or why it couldn't.
+      if (touch && (act.removing || (act.start !== null && act.start !== i))) flash = { hover: act, at: performance.now() };
       if (act.removing) {
         const b = act.bridge;
         const tracks = state.tracks.slice();
         tracks[i] = 0;
         if (b) for (const end of [b.a, b.b]) tracks[end] = 0;
         props.onEdit({ tracks, heights: state.heights, bridges: b ? state.bridges.filter((d) => d.a !== b.a || d.b !== b.b) : state.bridges });
-      } else if (act.start === null) props.onBridgeStart(i);
+      } else if (act.start === null) {
+        props.onBridgeStart(i);
+        if (!bridgesFrom(level, state, i).length) props.onProblem('No bridge can be built from here.');
+      }
       else if (act.start === i) props.onBridgeStart(null);
       else if (act.problem) props.onProblem(act.problem);
       else props.onBridge(act.start, i);
@@ -366,7 +414,8 @@ export function Board(props: Props) {
     const p = { x: e.clientX, y: e.clientY };
     pointers.set(e.pointerId, p);
     if (pointers.size === 1) {
-      gesture = { kind: 'press', id: e.pointerId, start: p, button: e.button, slop: e.pointerType === 'mouse' ? TAP_SLOP.mouse : TAP_SLOP.touch };
+      const touch = e.pointerType !== 'mouse';
+      gesture = { kind: 'press', id: e.pointerId, start: p, button: e.button, slop: touch ? TAP_SLOP.touch : TAP_SLOP.mouse, touch };
     } else if (pointers.size === 2) {
       startPinch();
     }
@@ -399,7 +448,7 @@ export function Board(props: Props) {
     if (!pointers.has(e.pointerId)) return;
     const p = { x: e.clientX, y: e.clientY };
     pointers.delete(e.pointerId);
-    if (gesture?.kind === 'press' && gesture.id === e.pointerId && e.type === 'pointerup') tap(p, gesture.button);
+    if (gesture?.kind === 'press' && gesture.id === e.pointerId && e.type === 'pointerup') tap(p, gesture.button, gesture.touch);
     if (pointers.size === 1) startPan([...pointers.keys()][0]);
     else if (pointers.size === 0) gesture = null;
   };

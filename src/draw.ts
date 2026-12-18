@@ -99,6 +99,14 @@ export interface Scene {
   state: State;
   analysis: Analysis;
   hover: Hover | null;
+  /**
+   * With the bridge tool, once a head is tapped: that head, and every bridge
+   * that could be built from it, so a touch screen, with no hover, shows where
+   * the other head can go.
+   */
+  bridgePick: { start: number; ends: Bridge[] } | null;
+  /** What the last tap did or was refused, shown for a moment after it, fading out (alpha 1 to 0). */
+  flash: { hover: Hover; alpha: number } | null;
   /** Seconds since start, for animation. */
   time: number;
   /** Trees in full, or cut down to stumps. */
@@ -1049,6 +1057,34 @@ function outlineTile(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, s: St
   ctx.closePath();
 }
 
+/** The head tapped first, pulsing, and a marker on every tile where the other head can go. */
+function drawBridgePick(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, pick: { start: number; ends: Bridge[] }) {
+  const { level: lvl, state } = s;
+  const pulse = 0.5 + 0.5 * Math.sin(s.time * 6);
+  const none = pick.ends.length === 0;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const b of pick.ends) {
+    const e = b.a === pick.start ? b.b : b.a;
+    outlineTile(ctx, L, lvl, state, s.cut, e % lvl.w, Math.floor(e / lvl.w));
+    ctx.fillStyle = `rgba(120,255,140,${0.18 + 0.22 * pulse})`;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(200,255,210,0.9)';
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([3, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  const sx = pick.start % lvl.w, sy = Math.floor(pick.start / lvl.w);
+  outlineTile(ctx, L, lvl, state, s.cut, sx, sy);
+  ctx.fillStyle = none ? `rgba(255,60,60,${0.25 + 0.2 * pulse})` : `rgba(255,255,255,${0.3 + 0.25 * pulse})`;
+  ctx.fill();
+  ctx.strokeStyle = none ? 'rgba(255,60,60,0.95)' : '#fff';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  if (none) cross(ctx, ...project(L, sx + 0.5, sy + 0.5, tileSlope(state.heights, lvl.w, sx, sy).z + 0.5), CONFLICT);
+}
+
 function drawHover(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, h: Hover) {
   const { level: lvl, state } = s;
   if (h.kind === 'corner') {
@@ -1178,5 +1214,12 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene) {
 
   drawBreaks(ctx, L, s.analysis.breaks, s.cut);
   drawGateMarks(ctx, s, L);
+  if (s.bridgePick) drawBridgePick(ctx, L, s, s.bridgePick);
+  if (s.flash) {
+    ctx.save();
+    ctx.globalAlpha = s.flash.alpha;
+    drawHover(ctx, L, s, s.flash.hover);
+    ctx.restore();
+  }
   if (s.hover) drawHover(ctx, L, s, s.hover);
 }
