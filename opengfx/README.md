@@ -2,7 +2,8 @@
 
 `sprites.png` holds sprites cut from [OpenGFX](https://github.com/OpenTTD/OpenGFX),
 the free base graphics set for OpenTTD, by `tools/build-sprites.ts`. Some are
-recoloured (train company colours, water shimmer); nothing else is
+recoloured (train company colours, water shimmer, and bridges with OpenGFX's
+own recolour sprites, as OpenTTD recolours them); nothing else is
 changed. `sprites.json` gives each sprite's rectangle in the atlas and its
 offset, keyed by its OpenGFX sprite number; foundations from OpenGFX's extra
 set, which have no base sprite number, are named in `tools/build-sprites.ts`.
@@ -24,6 +25,15 @@ base graphics, `media/baseset/openttd/signals.png`, with the offsets from
 Blunck". OpenTTD is free software under the GNU General Public License version 2.
 
 Source: https://github.com/OpenTTD/OpenTTD, commit 237f71bc54ec1f94b9280135ff430aa4b1b7e5fc.
+
+## Bridges
+
+The bridge sprites are OpenGFX's. `bridges.json` says which of them make up
+each type of rail bridge (its heads, and the floor, front and pillars of each
+piece of its middle), with its recolouring, as OpenTTD's
+`src/table/bridge_land.h` lays them out, and gives each type's name,
+lengths, price and speed from OpenTTD's `_orig_bridge` table and English
+strings.
 
 ## OpenGFX credits
 
