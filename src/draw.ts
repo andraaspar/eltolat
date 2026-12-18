@@ -67,6 +67,10 @@ export interface Scene {
   hover: Hover | null;
   /** Seconds since start, for animation. */
   time: number;
+  /** Trees in full, or cut down to stumps. */
+  trees: boolean;
+  /** Houses in full, or only their low walls. */
+  buildings: boolean;
 }
 
 const TILE_W = 64;
@@ -558,16 +562,79 @@ function thing(
 ): Thing {
   const [sx, sy] = project(L, at[0], at[1], at[2]);
   return {
-    x0: box[0],
-    x1: box[1],
-    y0: box[2],
-    y1: box[3],
+    ...boxOf(box),
     rect: spriteRect(name, sx, sy),
     draw: () => {
       if (alpha <= 0) return;
       ctx.globalAlpha = alpha;
       sprite(ctx, name, sx, sy);
       ctx.globalAlpha = 1;
+    },
+  };
+}
+
+const boxOf = (box: [number, number, number, number]) => ({ x0: box[0], x1: box[1], y0: box[2], y1: box[3] });
+
+/** A tree stump in pixels, its bottom middle on the ground: cut wood, growth ring, lit and shaded bark. */
+const STUMP = ['.aaa.', 'abbba', 'kaaak', 'kkkdd', '.kkd.'];
+const STUMP_COLORS: Record<string, string> = { a: '#d9b77e', b: '#a87b45', k: '#7a5230', d: '#4f3420' };
+
+function stumpThing(ctx: CanvasRenderingContext2D, L: Layout, at: Point3, box: [number, number, number, number]): Thing {
+  const [px, py] = project(L, at[0], at[1], at[2]);
+  const x = Math.round(px) - 2, y = Math.round(py) - STUMP.length + 1;
+  return {
+    ...boxOf(box),
+    rect: { x0: x, y0: y, x1: x + 5, y1: y + STUMP.length },
+    draw: () => {
+      STUMP.forEach((row, r) => {
+        for (let c = 0; c < row.length; c++) {
+          const color = STUMP_COLORS[row[c]];
+          if (!color) continue;
+          ctx.fillStyle = color;
+          ctx.fillRect(x + c, y + r, 1, 1);
+        }
+      });
+    },
+  };
+}
+
+/** Wall colours: tops, faces turned to the lower left (+y) and to the lower right (+x). */
+const WALL = { top: '#e2d6c1', y: '#b3a48c', x: '#8c7f6b', floor: '#6f6759' };
+/** Wall height in height steps, and thickness in tiles. */
+const WALL_Z = 0.75;
+const WALL_T = 0.07;
+
+/** What is left of a house: knee-high walls around its yard, with a doorway in the front. */
+function wallsThing(ctx: CanvasRenderingContext2D, L: Layout, x: number, y: number, z: number): Thing {
+  const a = x + 0.14, b = x + 0.86, c = y + 0.14, d = y + 0.86, t = WALL_T, h = z + WALL_Z;
+  const quad = (pts: Point3[], fill: string) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    for (const p of pts) ctx.lineTo(...project(L, ...p));
+    ctx.closePath();
+    ctx.fill();
+  };
+  /** A wall block from (x0, y0) to (x1, y1): its top and the faces a viewer sees. */
+  const block = (x0: number, x1: number, y0: number, y1: number) => {
+    quad([[x0, y1, z], [x1, y1, z], [x1, y1, h], [x0, y1, h]], WALL.y);
+    quad([[x1, y0, z], [x1, y1, z], [x1, y1, h], [x1, y0, h]], WALL.x);
+    quad([[x0, y0, h], [x1, y0, h], [x1, y1, h], [x0, y1, h]], WALL.top);
+  };
+  const corners = [project(L, a, c, h), project(L, b, d, z), project(L, a, d, z), project(L, b, c, z)];
+  const xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]);
+  const door = (c + d) / 2;
+  return {
+    ...boxOf([a, b, c, d]),
+    rect: { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) },
+    draw: () => {
+      // The yard sprite leaves the house's footprint black: floor it over.
+      quad([[a, c, z], [b, c, z], [b, d, z], [a, d, z]], WALL.floor);
+      // Back to front: the two back walls, then the two front ones.
+      block(a, b, c, c + t);
+      block(a, a + t, c + t, d);
+      block(a + t, b, d - t, d);
+      block(b - t, b, c + t, door - 0.08);
+      block(b - t, b, door + 0.08, d - t);
     },
   };
 }
@@ -624,11 +691,17 @@ function sceneryThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: 
           const tx = x + 0.15 + (q & 1) * 0.45 + hash(i, k + 10) * 0.25;
           const ty = y + 0.15 + (q >> 1) * 0.45 + hash(i, k + 20) * 0.25;
           const name = TREES[Math.floor(hash(i, k + 30) * TREES.length)];
-          out.push(thing(ctx, L, name, [tx, ty, groundZ(lvl, H, tx, ty)], [tx - 0.1, tx + 0.1, ty - 0.1, ty + 0.1]));
+          const at: Point3 = [tx, ty, groundZ(lvl, H, tx, ty)];
+          const box: [number, number, number, number] = [tx - 0.1, tx + 0.1, ty - 0.1, ty + 0.1];
+          out.push(s.trees ? thing(ctx, L, name, at, box) : stumpThing(ctx, L, at, box));
         }
       } else if (kind === 'H') {
         const z = tileSlope(H, lvl.w, x, y).z;
-        out.push(thing(ctx, L, HOUSES[Math.floor(hash(i, 1) * HOUSES.length)][1], [x, y, z], [x + 0.1, x + 0.9, y + 0.1, y + 0.9]));
+        out.push(
+          s.buildings
+            ? thing(ctx, L, HOUSES[Math.floor(hash(i, 1) * HOUSES.length)][1], [x, y, z], [x + 0.1, x + 0.9, y + 0.1, y + 0.9])
+            : wallsThing(ctx, L, x, y, z),
+        );
       }
     }
   }

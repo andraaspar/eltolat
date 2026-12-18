@@ -95,6 +95,15 @@ interface Toast {
 }
 
 const PROGRESS_KEY = 'eltolat.progress';
+const SCENERY_KEY = 'eltolat.scenery';
+function loadScenery(): { trees: boolean; buildings: boolean } {
+  try {
+    const v = JSON.parse(localStorage.getItem(SCENERY_KEY) ?? '{}');
+    return { trees: v.trees !== false, buildings: v.buildings !== false };
+  } catch {
+    return { trees: true, buildings: true };
+  }
+}
 function loadProgress(): Record<string, number> {
   try {
     return JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? '{}');
@@ -112,6 +121,13 @@ export function App() {
   const [history, setHistory] = createSignal<State[]>(() => (game(), []));
   const [tool, setTool] = createSignal<Tool>('-');
   const [progress, setProgress] = createSignal(loadProgress());
+  const [scenery, setScenery] = createSignal(loadScenery());
+  const toggleScenery = (key: 'trees' | 'buildings') =>
+    setScenery((v) => {
+      const next = { ...v, [key]: !v[key] };
+      localStorage.setItem(SCENERY_KEY, JSON.stringify(next));
+      return next;
+    });
   const analysis = createMemo(() => analyze(game().level, state(), game().budget));
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [toasts, setToasts] = createSignal<Toast[]>([]);
@@ -226,6 +242,8 @@ export function App() {
       } else if (k >= '1' && k <= '4') setTool(HEADINGS[Number(k) - 1]);
       else if ((HEADINGS as readonly string[]).includes(e.key)) setTool(e.key as Heading);
       else if (k === 'r' || k === 'e') setTool('remove');
+      else if (k === 't') toggleScenery('trees');
+      else if (k === 'b') toggleScenery('buildings');
       else if (k === '5' || k === 'pageup') setTool('raise');
       else if (k === '6' || k === 'pagedown') setTool('lower');
     };
@@ -252,6 +270,8 @@ export function App() {
         state={state()}
         analysis={analysis()}
         tool={tool()}
+        trees={scenery().trees}
+        buildings={scenery().buildings}
         onEdit={edit}
         onProblem={(text) => notify({ kind: 'bad', text }, 2500)}
       />
@@ -259,6 +279,24 @@ export function App() {
       <div class="hud top-left">
         <button class="round" onClick={() => setMenuOpen(true)} title="Menu" aria-label="Menu" aria-expanded={menuOpen() ? 'true' : 'false'}>
           ☰
+        </button>
+        <button
+          class={['round', 'scenery', { off: !scenery().trees }]}
+          onClick={() => toggleScenery('trees')}
+          title={scenery().trees ? 'Cut trees down to stumps (T)' : 'Show trees (T)'}
+          aria-label="Show trees"
+          aria-pressed={scenery().trees ? 'true' : 'false'}
+        >
+          🌳
+        </button>
+        <button
+          class={['round', 'scenery', { off: !scenery().buildings }]}
+          onClick={() => toggleScenery('buildings')}
+          title={scenery().buildings ? 'Lower houses to their walls (B)' : 'Show houses (B)'}
+          aria-label="Show houses"
+          aria-pressed={scenery().buildings ? 'true' : 'false'}
+        >
+          🏠
         </button>
       </div>
       <div class="hud top-right">
@@ -451,6 +489,10 @@ export function App() {
               water can't move, and track only stays if it doesn't have to move.
             </li>
             <li>Pinch or scroll to zoom the map; drag to move it.</li>
+            <li>
+              🌳 and 🏠 (keys <b>T</b> and <b>B</b>) cut trees down to stumps and houses down to low walls, to see the track behind them. Tap
+              again to bring them back.
+            </li>
             <li>Trains cannot turn more than 45° from one piece to the next. A red ✕ marks a joint no train can pass.</li>
             <li>Lines of different colours must never join. Straights can cross, and two diagonals can share opposite corners of a tile.</li>
             <li>

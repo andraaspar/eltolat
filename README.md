@@ -17,6 +17,8 @@ beyond the map and leaving again.
 - Raise and lower (keys 5 and 6) move the corner of a tile nearest your tap by one
   step; right-click does the opposite.
 - Pinch or scroll to zoom the map, drag to move it.
+- 🌳 and 🏠 (keys T and B) cut trees down to stumps and houses down to low
+  walls, to see the track behind them; tap again to bring them back.
 - Each tile holds OpenTTD-style track pieces: two straights and four corner
   diagonals. A tile can hold several pieces: crossings, junctions, or two
   diagonals on opposite corners.

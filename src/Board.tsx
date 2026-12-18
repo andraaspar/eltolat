@@ -9,6 +9,9 @@ interface Props {
   state: State;
   analysis: Analysis;
   tool: Tool;
+  /** Show trees in full (else stumps) and houses in full (else low walls). */
+  trees: boolean;
+  buildings: boolean;
   /** A tap changed the track or the ground. */
   onEdit: (state: State) => void;
   /** A tap asked for something the rules don't allow. */
@@ -116,10 +119,10 @@ export function Board(props: Props) {
   };
 
   createEffect(
-    () => ({ level: props.level, state: props.state, analysis: props.analysis, tool: props.tool }),
+    () => ({ level: props.level, state: props.state, analysis: props.analysis, tool: props.tool, trees: props.trees, buildings: props.buildings }),
     (v) => {
       const newLevel = view?.level !== v.level;
-      view = { level: v.level, state: v.state, analysis: v.analysis };
+      view = { level: v.level, state: v.state, analysis: v.analysis, trees: v.trees, buildings: v.buildings };
       tool = v.tool;
       if (newLevel) resetCamera();
     },
