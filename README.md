@@ -69,12 +69,12 @@ npm run build-sprites -- <OpenGFX checkout>  # rebuild the sprite atlas
 - `src/game/levels.ts`: hand-made levels, with the map legend in `parseLevel`
 - `src/draw.ts`: isometric canvas rendering with OpenGFX sprites
 - `src/assets/opengfx/`: the sprite atlas, made by `tools/build-sprites.ts`, with its licence and credits
-- `src/Board.tsx`, `src/App.tsx`: UI
+- `src/Board.tsx`, `src/App.tsx`, `src/Icons.tsx`: UI and its button icons
 
 ## Graphics
 
 The terrain, bare land, foundation, track, tunnel, house, tree and train
-sprites, and the toolbar icons, come from
+sprites come from
 [OpenGFX](https://github.com/OpenTTD/OpenGFX), the free base graphics set for
 OpenTTD, © the OpenGFX team, under the GNU GPL version 2 (see
 `src/assets/opengfx/`). To rebuild the atlas:
@@ -85,6 +85,9 @@ npm run build-sprites -- ../OpenGFX
 ```
 
 Trains are recoloured with OpenTTD's company colour remaps, one per line.
+
+The button icons are single-colour SVG line drawings in `src/Icons.tsx`,
+drawn in the button's text colour.
 
 ## Deploying
 

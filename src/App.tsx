@@ -16,7 +16,21 @@ import {
 } from './game/core.ts';
 import { LEVELS } from './game/levels.ts';
 import { Board, type Tool } from './Board.tsx';
-import { HEADINGS, spriteStyle, type Heading } from './draw.ts';
+import { HEADINGS, type Heading } from './draw.ts';
+import {
+  CloseIcon,
+  DepthIcon,
+  DynamiteIcon,
+  HouseIcon,
+  LandIcon,
+  MenuIcon,
+  NextIcon,
+  PrevIcon,
+  TrackIcon,
+  TreeIcon,
+  TunnelIcon,
+  UndoIcon,
+} from './Icons.tsx';
 
 type GameRef = { kind: 'level'; index: number } | { kind: 'random'; seed: number };
 
@@ -51,24 +65,6 @@ function parseHash(): GameRef {
 const hashFor = (ref: GameRef) => (ref.kind === 'random' ? `#/random/${ref.seed}` : `#/level/${ref.index + 1}`);
 const newSeed = () => Math.floor(Math.random() * 1_000_000);
 const money = (n: number) => `$${n.toLocaleString('en-US')}`;
-
-/** An OpenTTD toolbar icon (OpenGFX's double-size GUI sprites). */
-function Icon(props: { sprite: number; size?: number }) {
-  return <span class="sprite-icon" style={spriteStyle(`gui/${props.sprite}`, props.size ?? 28)} aria-hidden="true" />;
-}
-
-/** OpenTTD's rail construction buttons for each heading. */
-const HEADING_ICON: Record<Heading, number> = { '-': 1253, '\\': 1254, '|': 1251, '/': 1252 };
-
-/** A slab of earth with an arrow going down through it, or coming up out of it. */
-function DepthIcon(props: { down: boolean }) {
-  return (
-    <svg class="depth-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 9.5 L21.5 14 L12 18.5 L2.5 14 Z" class="slab" />
-      <path d={props.down ? 'M12 2 V21 M7.5 16.5 L12 21 L16.5 16.5' : 'M12 22 V3 M7.5 7.5 L12 3 L16.5 7.5'} class="arrow" />
-    </svg>
-  );
-}
 
 const cutName = (cut: number | null) => (cut === null ? 'Surface' : `Land cut away down to height ${cut}`);
 
@@ -291,7 +287,7 @@ export function App() {
 
       <div class="hud top-left">
         <button class="round" onClick={() => setMenuOpen(true)} title="Menu" aria-label="Menu" aria-expanded={menuOpen() ? 'true' : 'false'}>
-          ☰
+          <MenuIcon />
         </button>
         <button
           class={['round', 'scenery', { off: !scenery().trees }]}
@@ -300,7 +296,7 @@ export function App() {
           aria-label="Show trees"
           aria-pressed={scenery().trees ? 'true' : 'false'}
         >
-          <Icon sprite={742} size={30} />
+          <TreeIcon />
         </button>
         <button
           class={['round', 'scenery', { off: !scenery().buildings }]}
@@ -309,12 +305,12 @@ export function App() {
           aria-label="Show houses"
           aria-pressed={scenery().buildings ? 'true' : 'false'}
         >
-          <Icon sprite={4077} size={30} />
+          <HouseIcon />
         </button>
       </div>
       <div class="hud top-right">
         <button class="round" onClick={undo} disabled={history().length === 0} title="Undo (Z)" aria-label="Undo">
-          ↶
+          <UndoIcon />
         </button>
       </div>
 
@@ -350,7 +346,7 @@ export function App() {
               aria-label={`Lay ${h} track`}
               aria-pressed={tool() === h ? 'true' : 'false'}
             >
-              <Icon sprite={HEADING_ICON[h]} />
+              <TrackIcon heading={h} />
             </button>
           )}
         </For>
@@ -361,7 +357,7 @@ export function App() {
           aria-label="Dig a tunnel"
           aria-pressed={tool() === 'tunnel' ? 'true' : 'false'}
         >
-          <Icon sprite={2430} />
+          <TunnelIcon />
         </button>
         <button
           class={['remove', { active: tool() === 'remove' }]}
@@ -370,7 +366,7 @@ export function App() {
           aria-label="Clear a tile"
           aria-pressed={tool() === 'remove' ? 'true' : 'false'}
         >
-          <Icon sprite={703} />
+          <DynamiteIcon />
         </button>
         <span class="sep" aria-hidden="true" />
         <button
@@ -381,7 +377,7 @@ export function App() {
           aria-label="Raise land"
           aria-pressed={tool() === 'raise' ? 'true' : 'false'}
         >
-          <Icon sprite={694} />
+          <LandIcon raise />
         </button>
         <button
           class={{ active: tool() === 'lower' }}
@@ -391,7 +387,7 @@ export function App() {
           aria-label="Lower land"
           aria-pressed={tool() === 'lower' ? 'true' : 'false'}
         >
-          <Icon sprite={695} />
+          <LandIcon raise={false} />
         </button>
       </div>
 
@@ -412,7 +408,7 @@ export function App() {
         <div class="popup-layer">
           <div class="popup win" role="dialog" aria-label="Level solved">
             <button class="close" onClick={() => setWinClosed(state())} aria-label="Close">
-              ✕
+              <CloseIcon />
             </button>
             <strong>All lines running!</strong>
             <span>
@@ -433,13 +429,13 @@ export function App() {
             Eltolat <span>rail puzzle</span>
           </h1>
           <button class="round" onClick={() => setMenuOpen(false)} aria-label="Close menu">
-            ✕
+            <CloseIcon />
           </button>
         </div>
 
         <div class="level-nav">
           <button onClick={prev} disabled={levelIndex() === 0} aria-label="Previous level">
-            ◀
+            <PrevIcon />
           </button>
           <select value={levelIndex() >= 0 ? String(levelIndex()) : 'random'} onChange={(e) => onSelect(e.currentTarget.value)}>
             <For each={LEVELS}>
@@ -453,7 +449,7 @@ export function App() {
             <option value="random">{levelIndex() >= 0 ? 'Random map…' : game().level.name}</option>
           </select>
           <button onClick={next} aria-label="Next level">
-            ▶
+            <NextIcon />
           </button>
         </div>
 
@@ -495,7 +491,7 @@ export function App() {
 
         <div class="tools">
           <button onClick={undo} disabled={history().length === 0} title="Undo (Z)">
-            ↶ Undo
+            <UndoIcon /> Undo
           </button>
           <button
             onClick={() => {

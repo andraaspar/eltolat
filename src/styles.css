@@ -104,8 +104,8 @@ button.round,
 }
 
 button.round.scenery.off {
-  opacity: 0.55;
-  filter: grayscale(1);
+  color: var(--muted);
+  opacity: 0.6;
 }
 
 .fit {
@@ -145,25 +145,6 @@ button.round.scenery.off {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-}
-
-.depth-icon {
-  width: 26px;
-  height: 26px;
-}
-
-.depth-icon .slab {
-  fill: #6e5434;
-  stroke: #a88a62;
-  stroke-width: 1;
-}
-
-.depth-icon .arrow {
-  fill: none;
-  stroke: var(--text);
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 .depth-meter {
@@ -569,10 +550,57 @@ button.primary {
   color: inherit;
 }
 
-.sprite-icon {
+.icon {
   display: block;
-  image-rendering: pixelated;
-  background-repeat: no-repeat;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon .thin {
+  stroke-width: 1.5;
+}
+
+button.round .icon {
+  width: 26px;
+  height: 26px;
+}
+
+.headings button .icon {
+  width: min(28px, 100%);
+  height: min(28px, 100%);
+}
+
+button.active {
+  color: var(--accent);
+}
+
+.level-nav button,
+.popup .close {
+  display: grid;
+  place-items: center;
+}
+
+.level-nav .icon,
+.popup .close .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tools .icon {
+  width: 18px;
+  height: 18px;
 }
 .headings .sep {
   width: 1px;

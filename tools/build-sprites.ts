@@ -151,17 +151,6 @@ const EXTRA: [string, string, number, number, number, number, number, number][] 
   ['fh3', LANDSCAPE, 2, 2072, 64, 33, -31, -9],
 ];
 
-/**
- * Toolbar buttons, at OpenGFX's double size (its 2x alternative sprites),
- * named gui/ and their base sprite number: rail N-S, NE, E-W, NW; rail
- * tunnel; dynamite; raise and lower land; landscaping (trees); towns.
- */
-const GUI2X = 'sprites/png/gui/gui2x.png';
-const GUI: [number, number, number][] = [
-  [1251, 482, 200], [1252, 530, 200], [1253, 578, 200], [1254, 626, 200],
-  [2430, 2, 328], [703, 98, 72], [694, 2, 72], [695, 50, 72], [742, 722, 136], [4077, 98, 392],
-];
-
 /** Sprites drawn in each line's colour (OpenTTD's company colour). */
 const COMPANY: Def[] = [
   // SH/Hendry 25 diesel engine, 4 views (N, NE, E, SE; the other 4 mirror these).
@@ -256,7 +245,6 @@ for (const [color, ramp] of Object.entries(REMAPS)) {
   const remap = new Map(ramp.map((to, k) => [CC_START + k, to]));
   for (const def of COMPANY) sprites.push(cut(def, `${def[0]}/${color}`, remap));
 }
-for (const [n, x, y] of GUI) sprites.push(cut([n, GUI2X, x, y, 40, 40, 0, 0], `gui/${n}`));
 for (const n of ON_BARE_LAND) sprites.push(cut(PLAIN.find((d) => d[0] === n)!, `${n}/bare`, BARE_LAND));
 for (let f = 0; f < WATER_RAMP.length; f++) {
   const remap = new Map(WATER_RAMP.map((from, k) => [from, WATER_RAMP[(k + f) % WATER_RAMP.length]]));
