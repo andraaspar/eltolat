@@ -14,6 +14,7 @@ import {
 } from './game/core.ts';
 import { drawScene, headingPiece, isCut, layout, pickTile, type Heading, type Hover, type Pick, type Scene } from './draw.ts';
 import { FitIcon } from './Icons.tsx';
+import { Traffic } from './game/traffic.ts';
 
 export type Tool = Heading | 'tunnel' | 'remove' | 'raise' | 'lower';
 
@@ -107,7 +108,9 @@ function readInsets(el: HTMLElement): Insets {
 export function Board(props: Props) {
   let canvas!: HTMLCanvasElement;
   // Latest props for the animation loop and handlers, which run outside Solid's tracking.
-  let view: Omit<Scene, 'hover' | 'time'> | null = null;
+  let view: Omit<Scene, 'hover' | 'time' | 'trains' | 'signals'> | null = null;
+  /** The trains and signals, run on from frame to frame. */
+  const traffic = new Traffic();
   let tool: Tool = '-';
   let mouse: { client: Pt; button: number } | null = null;
   /** Camera: zoom 1 fits the whole map; c is the world point at the centre of the free area. */
@@ -171,6 +174,7 @@ export function Board(props: Props) {
     }),
     (v) => {
       const newLevel = view?.level !== v.level;
+      if (newLevel || view?.analysis !== v.analysis) traffic.sync(v.level, v.analysis);
       view = { level: v.level, state: v.state, analysis: v.analysis, cut: v.cut, trees: v.trees, buildings: v.buildings, dashes: v.dashes };
       tool = v.tool;
       if (newLevel) resetCamera();
@@ -203,9 +207,14 @@ export function Board(props: Props) {
   onSettled(() => {
     const ctx = canvas.getContext('2d')!;
     const start = performance.now();
+    let last = start;
     let raf = 0;
     const loop = () => {
       raf = requestAnimationFrame(loop);
+      const now = performance.now();
+      // Don't jump far ahead after the tab was hidden.
+      traffic.step(Math.min(0.1, (now - last) / 1000));
+      last = now;
       if (!view) return;
       const dpr = window.devicePixelRatio || 1;
       const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
@@ -220,7 +229,7 @@ export function Board(props: Props) {
       ctx.setTransform(k, 0, 0, k, F.cx * dpr - c.x * k, F.cy * dpr - c.y * k);
       // Pick again each frame: the ground under the pointer may have moved.
       const hover = mouse && !gesture ? tapAction(view.level, view.state, view.analysis, view.cut, pickAt(mouse.client), tool, mouse.button) : null;
-      drawScene(ctx, { ...view, hover, time: (performance.now() - start) / 1000 });
+      drawScene(ctx, { ...view, hover, time: (now - start) / 1000, trains: traffic.trainViews, signals: traffic.signals });
     };
     loop();
 

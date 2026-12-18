@@ -65,6 +65,7 @@ import {
   type Corner,
   type Heights,
 } from './game/terrain.ts';
+import { CAR, CARS, pathAt, type SignalView, type TrainView } from './game/traffic.ts';
 import atlasUrl from './assets/opengfx/sprites.png';
 import atlasData from './assets/opengfx/sprites.json';
 
@@ -97,6 +98,9 @@ export interface Scene {
   dashes: boolean;
   /** The land is cut away down to this height, showing the tunnels at it; null shows the whole surface. */
   cut: number | null;
+  /** The trains on the map, and the signals at crossings. */
+  trains: TrainView[];
+  signals: SignalView[];
 }
 
 const TILE_W = 64;
@@ -805,21 +809,6 @@ function sceneryThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: 
 // ---------------------------------------------------------------------------
 // Trains
 
-function polylineSampler(pts: PathPoint[]) {
-  const cum = [0];
-  for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
-  const total = cum[cum.length - 1];
-  const at = (s: number): PathPoint => {
-    s = Math.min(total, Math.max(0, s));
-    let k = 1;
-    while (k < cum.length - 1 && cum[k] < s) k++;
-    const f = (s - cum[k - 1]) / (cum[k] - cum[k - 1] || 1);
-    const a = pts[k - 1], b = pts[k];
-    return a.map((c, n) => c + (b[n] - c) * f) as PathPoint;
-  };
-  return { total, at };
-}
-
 /**
  * Whether a train is seen at a point of its way: in the open where the land
  * isn't cut away, in a tunnel only up to the middle of the entrance tile (as
@@ -834,9 +823,6 @@ function trainSeen(lvl: Level, H: Heights, cut: number | null, p: PathPoint): bo
   return !isCut(lvl, H, cut, x, y);
 }
 
-const CAR = 0.5; // car length in tiles, as in OpenTTD
-const CARS = 3;
-
 /**
  * Sprite view for a heading in game coordinates. OpenTTD's 8 directions run
  * N, NE, E, SE, S, SW, W, NW; our 4-view sprites repeat after SE.
@@ -848,32 +834,34 @@ function view(dx: number, dy: number) {
   return dir & 3;
 }
 
-/** A train comes in from beyond the entry gate, runs through and leaves beyond the exit, again and again. */
-function trainThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, path: PathPoint[], color: string, seed: number, out: Thing[]) {
-  const { level: lvl, time } = s;
-  const { total, at } = polylineSampler(path);
-  const len = CAR * CARS;
-  const travel = total - len;
-  const speed = 1.6; // tiles per second
-  const run = travel / speed, gap = 1.2 + (seed % 3) * 0.4;
-  const u = (time + seed * 1.9) % (run + gap);
-  if (u > run) return;
-  const tail = u * speed;
+/** A train, its engine in front, coming in from beyond the entry gate and leaving beyond the exit. */
+function trainThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, train: TrainView, out: Thing[]) {
+  const { level: lvl } = s;
+  const at = (d: number) => pathAt(train.points, train.cum, d);
   // Fade in and out over the far end of the gate's block.
   const fade = (fx: number, fy: number) => {
     const o = Math.max(-fx, fx - lvl.w, -fy, fy - lvl.h, 0);
     return Math.min(1, Math.max(0, (1 - o) / 0.6));
   };
   for (let k = 0; k < CARS; k++) {
-    const mid = tail + (k + 0.5) * CAR;
+    const mid = train.tail + (k + 0.5) * CAR;
     const [ax, ay] = at(mid - CAR * 0.4);
     const [bx, by] = at(mid + CAR * 0.4);
     const p = at(mid);
     if (!trainSeen(lvl, s.state.heights, s.cut, p)) continue;
-    const name = `${(k === CARS - 1 ? ENGINE : WAGON) + view(bx - ax, by - ay)}/${color}`;
+    const name = `${(k === CARS - 1 ? ENGINE : WAGON) + view(bx - ax, by - ay)}/${train.color}`;
     const l = Math.hypot(bx - ax, by - ay) || 1;
     const hx = Math.abs(bx - ax) / l * 0.22 + 0.08, hy = Math.abs(by - ay) / l * 0.22 + 0.08;
     out.push(thing(ctx, L, name, [p[0], p[1], p[2]], [p[0] - hx, p[0] + hx, p[1] - hy, p[1] + hy], fade(p[0], p[1])));
+  }
+}
+
+/** OpenTTD's electric path signals, red or green, standing beside the track before each crossing. */
+function signalThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, out: Thing[]) {
+  for (const sig of s.signals) {
+    if (!trainSeen(s.level, s.state.heights, s.cut, sig.at)) continue;
+    const [x, y, z] = sig.at;
+    out.push(thing(ctx, L, `sig${sig.facing * 2 + (sig.green ? 1 : 0)}`, [x, y, z], [x - 0.03, x + 0.03, y - 0.03, y + 0.03]));
   }
 }
 
@@ -1005,9 +993,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene) {
 
   const things: Thing[] = [];
   sceneryThings(ctx, s, L, things);
-  s.analysis.routes.forEach((r, k) => {
-    if (r.path && !r.conflict) trainThings(ctx, L, s, r.path, r.color, k, things);
-  });
+  signalThings(ctx, L, s, things);
+  for (const t of s.trains) trainThings(ctx, L, s, t, things);
   for (const t of sortThings(things)) t.draw();
 
   drawBreaks(ctx, L, s.analysis.breaks, s.cut);

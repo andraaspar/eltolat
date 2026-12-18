@@ -15,6 +15,16 @@ the GNU General Public License version 2 as published by the Free Software
 Foundation. See `LICENSE`. The OpenGFX source, including the original images
 these sprites were cut from, is at the link above.
 
+## Signals
+
+The signals (`sig0` to `sig15`: OpenTTD's electric path signals, red and
+green, facing each of the 8 directions) are cut unchanged from OpenTTD's own
+base graphics, `media/baseset/openttd/signals.png`, with the offsets from
+`signals.nfo` next to it: "Pre-signal, semaphore, and PBS graphics by Michael
+Blunck". OpenTTD is free software under the GNU General Public License version 2.
+
+Source: https://github.com/OpenTTD/OpenTTD, commit 237f71bc54ec1f94b9280135ff430aa4b1b7e5fc.
+
 ## OpenGFX credits
 
 OpenGFX is created by the following people (in reverse alphabetical order):

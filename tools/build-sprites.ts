@@ -1,21 +1,27 @@
 // Builds the sprite atlas in src/assets/opengfx/ from an OpenGFX source checkout.
 //
 //   git clone --depth 1 https://github.com/OpenTTD/OpenGFX.git /some/dir
-//   npm run build-sprites -- /some/dir
+//   git clone --depth 1 https://github.com/OpenTTD/OpenTTD.git /other/dir
+//   npm run build-sprites -- /some/dir /other/dir
 //
 // Each sprite keeps its OpenGFX sprite number as its name, so the numbers in
 // src/draw.ts can be looked up in OpenGFX's sprites/base/*.pnml. The rectangles
 // and offsets below are copied from those files (templates expanded).
 //
-// OpenGFX is GPL-2.0; the generated atlas is too. See src/assets/opengfx/README.md.
+// The signals come from OpenTTD's own base graphics (media/baseset/openttd/
+// signals.png and signals.nfo), which OpenGFX doesn't have.
+//
+// OpenGFX and OpenTTD are GPL-2.0; the generated atlas is too. See
+// src/assets/opengfx/README.md.
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { decode, encode } from 'fast-png';
 
 const src = process.argv[2];
-if (!src) {
-  console.error('Usage: npm run build-sprites -- <path to OpenGFX source checkout>');
+const openttd = process.argv[3];
+if (!src || !openttd) {
+  console.error('Usage: npm run build-sprites -- <OpenGFX source checkout> <OpenTTD source checkout>');
   process.exit(1);
 }
 const OUT = new URL('../src/assets/opengfx/', import.meta.url).pathname;
@@ -201,6 +207,14 @@ const BARE_LAND = new Map([
 /** Flat rail along game Y and X, to recolour. */
 const ON_BARE_LAND = [1011, 1012];
 
+// Electric path signals from OpenTTD's signals.nfo: sprites 112..127 of its
+// first block (SPR_SIGNALS_BASE - 16 + SIGTYPE_PBS * 16 + 64 in rail_cmd.cpp's
+// DrawSingleSignal). Sprite `sig<n>` is n = facing * 2 + (green ? 1 : 0), with
+// facing as OpenTTD's SignalOffsets: SW, NE, SE, NW, E, W, S, N.
+const SIGNALS = 'media/baseset/openttd/signals.png';
+const SIGNAL_X = [418, 434, 450, 466, 482, 498, 514, 530, 546, 562, 578, 594, 610, 626, 642, 658];
+const SIGNAL_DEFS: Def[] = SIGNAL_X.map((x): Def => [0, SIGNALS, x, 88, 6, 19, -2, -17]);
+
 // Water: palette 0xD9..0xDD, cycled for a gentle shimmer.
 const WATER: Def = [4061, 'sprites/png/terrain/waterfeatures/seashore_temperate.gimp.png', 1, 1, 64, 31, -31, 0];
 const WATER_RAMP = [0xd9, 0xda, 0xdb, 0xdc, 0xdd];
@@ -218,7 +232,7 @@ const files = new Map<string, Indexed>();
 function load(file: string): Indexed {
   let img = files.get(file);
   if (!img) {
-    const png = decode(readFileSync(join(src, file)));
+    const png = decode(readFileSync(file.startsWith('media/') ? join(openttd, file) : join(src, file)));
     if (!png.palette || png.channels !== 1 || png.depth !== 8) throw new Error(`${file}: expected an 8-bit palette image`);
     img = { w: png.width, h: png.height, data: png.data as Uint8Array, palette: png.palette };
     files.set(file, img);
@@ -258,6 +272,7 @@ for (const [color, ramp] of Object.entries(REMAPS)) {
   const remap = new Map(ramp.map((to, k) => [CC_START + k, to]));
   for (const def of COMPANY) sprites.push(cut(def, `${def[0]}/${color}`, remap));
 }
+SIGNAL_DEFS.forEach((def, n) => sprites.push(cut(def, `sig${n}`)));
 for (const n of ON_BARE_LAND) sprites.push(cut(PLAIN.find((d) => d[0] === n)!, `${n}/bare`, BARE_LAND));
 for (let f = 0; f < WATER_RAMP.length; f++) {
   const remap = new Map(WATER_RAMP.map((from, k) => [from, WATER_RAMP[(k + f) % WATER_RAMP.length]]));
@@ -293,12 +308,14 @@ writeFileSync(join(OUT, 'sprites.png'), encode({ width: ATLAS_W, height: ATLAS_H
 writeFileSync(join(OUT, 'sprites.json'), JSON.stringify({ size: [ATLAS_W, ATLAS_H], frames }, null, 0).replace(/\],/g, '],\n') + '\n');
 copyFileSync(join(src, 'LICENSE'), join(OUT, 'LICENSE'));
 
-let commit = 'unknown';
-try {
-  commit = execFileSync('git', ['-C', src, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-} catch {
-  // Not a git checkout: leave the commit unknown.
+function commitOf(dir: string) {
+  try {
+    return execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  } catch {
+    return 'unknown'; // Not a git checkout.
+  }
 }
+const commit = commitOf(src);
 const readme = readFileSync(join(src, 'README.md'), 'utf8');
 const credits = readme.slice(readme.indexOf('## 6.0 Credits'));
 writeFileSync(
@@ -319,6 +336,16 @@ It is free software; you can redistribute it and/or modify it under the terms of
 the GNU General Public License version 2 as published by the Free Software
 Foundation. See \`LICENSE\`. The OpenGFX source, including the original images
 these sprites were cut from, is at the link above.
+
+## Signals
+
+The signals (\`sig0\` to \`sig15\`: OpenTTD's electric path signals, red and
+green, facing each of the 8 directions) are cut unchanged from OpenTTD's own
+base graphics, \`media/baseset/openttd/signals.png\`, with the offsets from
+\`signals.nfo\` next to it: "Pre-signal, semaphore, and PBS graphics by Michael
+Blunck". OpenTTD is free software under the GNU General Public License version 2.
+
+Source: https://github.com/OpenTTD/OpenTTD, commit ${commitOf(openttd)}.
 
 ${credits.replace(/^## 6.0 Credits/, '## OpenGFX credits')}`,
 );

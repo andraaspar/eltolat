@@ -565,6 +565,10 @@ export function App() {
             <li>Trains cannot turn more than 45° from one piece to the next. A red ✕ marks a joint no train can pass.</li>
             <li>Lines of different colours must never join. Straights can cross, and two diagonals can share opposite corners of a tile.</li>
             <li>
+              Where two lines cross, signals go up by themselves. A train waits at a red signal until the other line’s train has
+              passed.
+            </li>
+            <li>
               Each piece costs {money(PIECE_COST)}; building in woods costs {money(TREE_COST)} extra per tile, a foundation {money(FOUNDATION_COST)}{' '}
               per tile, moving a corner of land {money(TERRAFORM_COST)} a step, and a tunnel {money(TUNNEL_COST)} for every tile of it, both
               entrances included. Stay within budget.

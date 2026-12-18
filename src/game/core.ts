@@ -516,8 +516,18 @@ export const OUTSIDE = 2;
  */
 export type PathPoint = [x: number, y: number, z: number, tunnel: number, depth: number];
 
+/**
+ * A train's way: a polyline from beyond the entry gate to beyond the exit,
+ * and for each stretch between two points of it, the piece it runs along
+ * (tile * 6 + piece), or -1 beyond the map and in tunnels.
+ */
+export interface TrainPath {
+  points: PathPoint[];
+  pieces: number[];
+}
+
 /** A chain of steps as a polyline, from beyond the entry gate to beyond the exit. */
-function stepsToPath(lvl: Level, H: Heights, last: Step): PathPoint[] {
+function stepsToPath(lvl: Level, H: Heights, last: Step): TrainPath {
   const steps: Step[] = [];
   for (let s: Step | null = last; s; s = s.prev) steps.unshift(s);
   const first = steps[0];
@@ -525,7 +535,14 @@ function stepsToPath(lvl: Level, H: Heights, last: Step): PathPoint[] {
     const [fx, fy] = edgeMid(x, y, d);
     return [fx + DX[d] * out, fy + DY[d] * out, tunnel >= 0 ? tunnel : edgeZ(lvl, H, x, y, d), tunnel, depth];
   };
-  const pts: PathPoint[] = [at(first.x, first.y, first.entry, OUTSIDE), at(first.x, first.y, first.entry)];
+  const points: PathPoint[] = [at(first.x, first.y, first.entry, OUTSIDE), at(first.x, first.y, first.entry)];
+  const pieces: number[] = [-1];
+  const push = (piece: number, ...pts: PathPoint[]) => {
+    for (const p of pts) {
+      points.push(p);
+      pieces.push(piece);
+    }
+  };
   let end: [number, number] = [first.x, first.y];
   for (const s of steps) {
     end = [s.x, s.y];
@@ -535,13 +552,15 @@ function stepsToPath(lvl: Level, H: Heights, last: Step): PathPoint[] {
       const j = tunnelExit(t, s.y * lvl.w + s.x).j;
       const jx = j % lvl.w, jy = Math.floor(j / lvl.w);
       const back = opp(s.exit);
-      pts.push(at(s.x, s.y, s.entry, 0, t.z, 0), at(s.x, s.y, s.exit, 0, t.z, 1), at(jx, jy, back, 0, t.z, 1), at(jx, jy, s.exit, 0, t.z, 0));
+      push(-1, at(s.x, s.y, s.entry, 0, t.z, 0), at(s.x, s.y, s.exit, 0, t.z, 1), at(jx, jy, back, 0, t.z, 1), at(jx, jy, s.exit, 0, t.z, 0));
       end = [jx, jy];
+      push(-1, at(end[0], end[1], s.exit));
+    } else {
+      push((s.y * lvl.w + s.x) * 6 + pieceIndex(s.entry, s.exit), at(end[0], end[1], s.exit));
     }
-    pts.push(at(end[0], end[1], s.exit));
   }
-  pts.push(at(end[0], end[1], last.exit, OUTSIDE));
-  return pts;
+  push(-1, at(end[0], end[1], last.exit, OUTSIDE));
+  return { points, pieces };
 }
 
 /**
@@ -590,7 +609,7 @@ export interface RouteStatus {
   /** Trains of this line can reach another colour's gate, or another line's trains can reach this one's. */
   conflict: boolean;
   /** Where trains run, beyond the map at both ends. */
-  path: PathPoint[] | null;
+  path: TrainPath | null;
 }
 
 export interface Analysis {
@@ -611,7 +630,7 @@ export interface Analysis {
 export function analyze(lvl: Level, s: State, budget: number): Analysis {
   const pieceColors = new Map<number, Set<string>>();
   const conflict = new Set<string>();
-  const paths: Record<string, PathPoint[]> = {};
+  const paths: Record<string, TrainPath> = {};
   const tunnels = tunnelPartners(lvl, s);
   lvl.gates.forEach((g, gi) => {
     const { reached, used } = explore(lvl, s, tunnels, gi);

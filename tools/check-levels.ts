@@ -1,7 +1,10 @@
-// Solves every level and checks the solution against the game's own rules.
+// Solves every level and checks the solution against the game's own rules,
+// then runs its trains for a while: every line's trains must keep getting
+// through, and trains of different lines must never meet.
 // Run: npm run check-levels -- [-v]
 import { parseLevel, levelProblems, solve, analyze, randomLevel, hasPiece, isTunnel, type Level, type Tracks } from '../src/game/core.ts';
 import { LEVELS } from '../src/game/levels.ts';
+import { CAR, CARS, pathAt, Traffic } from '../src/game/traffic.ts';
 
 const GLYPH = ['│', '─', '└', '┌', '┐', '┘'];
 const verbose = process.argv.includes('-v');
@@ -20,6 +23,34 @@ function show(lvl: Level, map: string[], tracks: Tracks) {
   }
 }
 
+/** Runs the trains for `secs` seconds: why they failed, or null. */
+function trafficProblem(lvl: Level, tracks: Tracks, secs = 240): string | null {
+  const a = analyze(lvl, { tracks, heights: lvl.heights }, Infinity);
+  const traffic = new Traffic();
+  traffic.sync(lvl, a);
+  const dt = 1 / 30;
+  const runs = new Map<string, number>(), last = new Map<string, number>();
+  for (let k = 0; k < secs / dt; k++) {
+    traffic.step(dt);
+    const trains = traffic.trainViews;
+    for (const t of trains) {
+      if (t.tail < (last.get(t.color) ?? Infinity) - 1) runs.set(t.color, (runs.get(t.color) ?? 0) + 1);
+      last.set(t.color, t.tail);
+    }
+    const cars = trains.flatMap((t) => Array.from({ length: CARS }, (_, c) => ({ color: t.color, p: pathAt(t.points, t.cum, t.tail + (c + 0.5) * CAR) })));
+    for (const A of cars) {
+      for (const B of cars) {
+        // Cars in tunnels at other heights, or on the surface over them, pass.
+        if (A.color < B.color && A.p[3] === B.p[3] && Math.hypot(A.p[0] - B.p[0], A.p[1] - B.p[1]) < 0.4) {
+          return `trains ${A.color} and ${B.color} meet at ${A.p[0].toFixed(1)},${A.p[1].toFixed(1)}`;
+        }
+      }
+    }
+  }
+  const stuck = lvl.colors.filter((c) => (runs.get(c) ?? 0) < 10);
+  return stuck.length ? `line ${stuck.join(', ')} hardly runs` : null;
+}
+
 let failed = false;
 for (const def of LEVELS) {
   const lvl = parseLevel(def);
@@ -35,18 +66,20 @@ for (const def of LEVELS) {
     failed = true;
     continue;
   }
-  const ok = analyze(lvl, { tracks: sol.tracks, heights: lvl.heights }, sol.cost).won;
+  const traffic = trafficProblem(lvl, sol.tracks);
+  const ok = analyze(lvl, { tracks: sol.tracks, heights: lvl.heights }, sol.cost).won && !traffic;
   if (!ok) failed = true;
-  console.log(`${ok ? '✓' : '✗'} ${def.name}: cost ${sol.cost} (${ms} ms)`);
+  console.log(`${ok ? '✓' : '✗'} ${def.name}: cost ${sol.cost} (${ms} ms)${traffic ? `: ${traffic}` : ''}`);
   if (verbose) show(lvl, def.map, sol.tracks);
 }
 
 for (const seed of [1, 2, 3, 42, 1234]) {
   const t0 = performance.now();
   const { def, level, solution } = randomLevel(seed);
-  const ok = analyze(level, { tracks: solution.tracks, heights: level.heights }, solution.cost).won;
+  const traffic = trafficProblem(level, solution.tracks);
+  const ok = analyze(level, { tracks: solution.tracks, heights: level.heights }, solution.cost).won && !traffic;
   if (!ok) failed = true;
-  console.log(`${ok ? '✓' : '✗'} ${def.name}: ${level.colors.length} routes, cost ${solution.cost} (${(performance.now() - t0).toFixed(0)} ms)`);
+  console.log(`${ok ? '✓' : '✗'} ${def.name}: ${level.colors.length} routes, cost ${solution.cost} (${(performance.now() - t0).toFixed(0)} ms)${traffic ? `: ${traffic}` : ''}`);
   if (verbose) show(level, def.map, solution.tracks);
 }
 process.exit(failed ? 1 : 0);

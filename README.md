@@ -52,6 +52,13 @@ beyond the map and leaving again.
 - Trains can't turn more than 45° from one piece to the next. A red ✕ marks a
   joint no train can pass.
 - Lines of different colours must never join.
+- Where the track of two running lines crosses or touches, signals go up by
+  themselves: OpenTTD's electric path signals, on the right of the track
+  just before the crossing, one for each line. A train coming up to a signal
+  reserves the crossing; while another line's train holds it, the signal is
+  red and the train brakes and waits in front of it. Crossings closer together
+  than a train's length are reserved together, so trains never lock each
+  other out.
 - Each piece costs $100, plus $50 per wooded tile, $50 per tile on a foundation,
   $50 per step a corner of land is moved, and $150 per tile of tunnel, both
   entrances included. The budget is the cost of the solver's own solution,
@@ -65,11 +72,12 @@ Vite + Solid 2 + TypeScript. Needs Node 22.12 or newer.
 npm install
 npm run dev           # dev server
 npm run build         # type-check and build to dist/
-npm run check-levels  # solve every level and verify the solution (-- -v to print them)
-npm run build-sprites -- <OpenGFX checkout>  # rebuild the sprite atlas
+npm run check-levels  # solve every level, verify the solution and run its trains (-- -v to print them)
+npm run build-sprites -- <OpenGFX checkout> <OpenTTD checkout>  # rebuild the sprite atlas
 ```
 
 - `src/game/core.ts`: rules, tunnels, train reachability, the solver and the random map generator (no DOM)
+- `src/game/traffic.ts`: trains and signals: blocks at crossings, reservations, braking (no DOM)
 - `src/game/terrain.ts`: slopes, rail foundations and terraforming, ported from OpenTTD (no DOM)
 - `src/game/levels.ts`: hand-made levels, with the map legend in `parseLevel`
 - `src/draw.ts`: isometric canvas rendering with OpenGFX sprites
@@ -82,11 +90,15 @@ The terrain, bare land, foundation, track, tunnel, house, tree and train
 sprites come from
 [OpenGFX](https://github.com/OpenTTD/OpenGFX), the free base graphics set for
 OpenTTD, © the OpenGFX team, under the GNU GPL version 2 (see
-`src/assets/opengfx/`). To rebuild the atlas:
+`src/assets/opengfx/`). The signals come from OpenTTD's own base graphics
+(`media/baseset/openttd/signals.png` in
+[OpenTTD](https://github.com/OpenTTD/OpenTTD), also GPL version 2). To rebuild
+the atlas:
 
 ```sh
 git clone --depth 1 https://github.com/OpenTTD/OpenGFX.git ../OpenGFX
-npm run build-sprites -- ../OpenGFX
+git clone --depth 1 https://github.com/OpenTTD/OpenTTD.git ../OpenTTD
+npm run build-sprites -- ../OpenGFX ../OpenTTD
 ```
 
 Trains are recoloured with OpenTTD's company colour remaps, one per line. The
