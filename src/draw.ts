@@ -7,29 +7,25 @@
 // step is 8 pixels; the caller scales the context to fit.
 import {
   COLORS,
-  DEPTH,
   DX,
   DY,
   edgeZ,
   hasPiece,
-  isRamp,
-  layerZ,
-  linksAt,
+  isTunnel,
   MID,
   opp,
   OUTSIDE,
   PIECES,
-  rampPiece,
-  rampUp,
-  trackZ,
+  straightPiece,
+  tunnelKey,
   type Analysis,
   type Dir,
   type Level,
-  type Mark,
   type PathPoint,
   type Point,
   type Point3,
   type State,
+  type Tunnel,
 } from './game/core.ts';
 import {
   applyFoundation,
@@ -82,16 +78,14 @@ export type Hover =
   | { kind: 'piece'; x: number; y: number; piece: number; removing: boolean; problem: string | null }
   /** A tap would clear the whole tile. */
   | { kind: 'tile'; x: number; y: number }
-  /** A tap would lay or take up a tunnel entrance whose high edge is `up`. */
-  | { kind: 'ramp'; x: number; y: number; up: Dir; removing: boolean; problem: string | null }
+  /** A tap would dig this tunnel, or fill it in; null where none can be dug from the tile. */
+  | { kind: 'tunnel'; x: number; y: number; tunnel: Tunnel | null; removing: boolean; problem: string | null }
   /** A tap would raise (dir 1) or lower (dir -1) this corner. */
   | { kind: 'corner'; cx: number; cy: number; dir: 1 | -1 };
 
 export interface Scene {
   level: Level;
   state: State;
-  /** The layer on view: 0 is the surface, higher is deeper underground. */
-  layer: number;
   analysis: Analysis;
   hover: Hover | null;
   /** Seconds since start, for animation. */
@@ -100,6 +94,8 @@ export interface Scene {
   trees: boolean;
   /** Houses in full, or only their low walls. */
   buildings: boolean;
+  /** The land is cut away down to this height, showing the tunnels at it; null shows the whole surface. */
+  cut: number | null;
 }
 
 const TILE_W = 64;
@@ -109,10 +105,7 @@ const Z = 8;
 /** Room around the map for gates, trees and buildings. */
 const MARGIN_X = 56;
 const TOP = 72;
-/** Below the map: the cut face of the land, as deep as the deepest layer's. */
-const BOTTOM = 44 - layerZ(DEPTH) * Z;
-/** How far the cut face of the land reaches below the ground on view, in height steps. */
-const SKIRT = 1.5;
+const BOTTOM = 44;
 const CONFLICT = '#ff1744';
 
 // ---------------------------------------------------------------------------
@@ -162,15 +155,26 @@ function surfaceZ(c: readonly [number, number, number, number], u: number, v: nu
   return u > v ? hn + (he - hn) * u + (hs - he) * v : hn + (hw - hn) * v + (hs - hw) * u;
 }
 
+/** The ground with the land cut away down to `cut`. */
+export function cutHeights(H: Heights, cut: number | null): Heights {
+  return cut === null ? H : H.map((v) => Math.min(v, cut));
+}
+
+/** Whether tile (x, y) reaches above `cut`, so its top is cut away. */
+export function isCut(lvl: Level, H: Heights, cut: number | null, x: number, y: number): boolean {
+  return cut !== null && Math.max(...tileCorners(H, lvl.w, x, y)) > cut;
+}
+
 export function groundZ(lvl: Level, H: Heights, fx: number, fy: number): number {
   const x = Math.min(lvl.w - 1, Math.max(0, Math.floor(fx))), y = Math.min(lvl.h - 1, Math.max(0, Math.floor(fy)));
   return surfaceZ(tileCorners(H, lvl.w, x, y), fx - x, fy - y);
 }
 
-/** Corner heights of the surface a tile shows: the ground, or the top of its track's foundation. */
-function topCorners(lvl: Level, s: State, x: number, y: number): [number, number, number, number] {
+/** Corner heights of the surface a tile shows: the ground, the top of its track's foundation, or where it is cut. */
+function topCorners(lvl: Level, s: State, x: number, y: number, cut: number | null): [number, number, number, number] {
   const mask = s.tracks[y * lvl.w + x];
-  if (!mask) return tileCorners(s.heights, lvl.w, x, y);
+  if (isCut(lvl, s.heights, cut, x, y)) return tileCorners(cutHeights(s.heights, cut), lvl.w, x, y);
+  if (!mask || isTunnel(mask)) return tileCorners(s.heights, lvl.w, x, y);
   const t = tileSlope(s.heights, lvl.w, x, y);
   const a = applyFoundation(railFoundation(t.s, maskToBits(mask)), t.s);
   const top = removeHalftile(a.s);
@@ -186,21 +190,12 @@ export interface Pick {
   inside: boolean;
 }
 
-/** The tile under a screen point (in world pixels) on `layer`: on the surface, the frontmost one whose ground covers it. */
-export function pickTile(lvl: Level, s: State, sx: number, sy: number, layer = 0): Pick {
+/** The tile under a screen point (in world pixels): the frontmost one whose surface covers it. */
+export function pickTile(lvl: Level, s: State, sx: number, sy: number, cut: number | null = null): Pick {
   const L = layout(lvl);
-  if (layer > 0) {
-    // Underground the ground is flat.
-    const a = (sx - L.ox) / (TILE_W / 2), b = (sy + layerZ(layer) * Z - L.oy) / (TILE_H / 2);
-    const fx = (a + b) / 2, fy = (b - a) / 2;
-    const x = Math.floor(fx), y = Math.floor(fy);
-    const inside = x >= 0 && y >= 0 && x < lvl.w && y < lvl.h;
-    const cx = Math.min(lvl.w - 1, Math.max(0, x)), cy = Math.min(lvl.h - 1, Math.max(0, y));
-    return { x: cx, y: cy, u: fx - cx, v: fy - cy, inside };
-  }
   for (let y = lvl.h - 1; y >= 0; y--) {
     for (let x = lvl.w - 1; x >= 0; x--) {
-      const c = topCorners(lvl, s, x, y);
+      const c = topCorners(lvl, s, x, y, cut);
       const [hw, hs, he, hn] = c;
       // Corners as (u, v, screen point).
       const N = [0, 0, ...project(L, x, y, hn)], E = [1, 0, ...project(L, x + 1, y, he)];
@@ -245,12 +240,6 @@ export function headingPiece(h: Heading, u: number, v: number): number {
   }
 }
 
-/** The edge of a tile nearest a point (u, v) in it. */
-export function nearestEdge(u: number, v: number): Dir {
-  const d = [v, 1 - u, 1 - v, u];
-  return d.indexOf(Math.min(...d)) as Dir;
-}
-
 // ---------------------------------------------------------------------------
 // Sprites
 
@@ -260,6 +249,20 @@ let atlasReady = false;
 atlas.onload = () => (atlasReady = true);
 
 const FRAMES = atlasData.frames as Record<string, number[]>;
+
+/** CSS that shows sprite `name` from the atlas, scaled to `size` pixels across, for buttons. */
+export function spriteStyle(name: string, size: number): Record<string, string> {
+  const [x, y, w, h] = FRAMES[name];
+  const k = size / w;
+  const [aw, ah] = atlasData.size;
+  return {
+    width: `${size}px`,
+    height: `${h * k}px`,
+    'background-image': `url(${atlasUrl})`,
+    'background-size': `${aw * k}px ${ah * k}px`,
+    'background-position': `${-x * k}px ${-y * k}px`,
+  };
+}
 
 /** Draws sprite `name` with its anchor at (x, y). */
 function sprite(ctx: CanvasRenderingContext2D, name: string | number, x: number, y: number) {
@@ -285,6 +288,11 @@ const ENGINE = 2929; // + view
 const WAGON = 2733; // + view
 const TRACK_Y_SPRITE = 1011;
 const FOUNDATION_BASE = 989; // + slope: leveled foundations
+const BARE = 3924; // + slope sprite offset: bare land, where the land is cut away
+/** Rail tunnel entrances: + direction into the tunnel * 2, then + 1 for the front part. */
+const TUNNEL_SPRITE = 2365;
+/** Flat rail recoloured for bare land, along each game direction. */
+const bareTrack = (d: Dir) => `${d === 0 || d === 2 ? 1012 : 1011}/bare`;
 
 /** OpenTTD's _slope_to_sprite_offset: which of the 19 ground sprites shows a slope. */
 const slopeSprite = (s: number) => (s < 16 ? s : ({ 23: 16, 27: 17, 29: 15, 30: 18 } as Record<number, number>)[s] ?? 0);
@@ -401,10 +409,12 @@ function drawTrackTile(ctx: CanvasRenderingContext2D, px: number, py: number, s:
   }
 }
 
-/** The ballast strip of a piece, as a polygon in tiles with heights; za and zb are the heights at its two ends. */
-function piecePolygon(x: number, y: number, p: number, za: number, zb: number, w = 0.19): Point3[] {
+/** The ballast strip of a piece, as a polygon in tiles with heights, for tinting. */
+function piecePolygon(lvl: Level, H: Heights, x: number, y: number, p: number): Point3[] {
   const [a, b] = PIECES[p];
+  const za = edgeZ(lvl, H, x, y, a), zb = edgeZ(lvl, H, x, y, b);
   const [ax, ay] = edgeMid(x, y, a), [bx, by] = edgeMid(x, y, b);
+  const w = 0.19;
   // Points across each end, along that end's edge.
   const across = (d: Dir, mx: number, my: number, k: number): Point => (d === 0 || d === 2 ? [mx + k * w, my] : [mx, my + k * w]);
   const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
@@ -426,12 +436,33 @@ function pieceTint(colors: Set<string> | undefined, time: number): string | null
 }
 
 function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
-  const { level: lvl, state, analysis } = s;
+  const { level: lvl, state, analysis, cut } = s;
   const { tracks, heights: H } = state;
   const water = `${WATER}/${Math.floor(s.time * 2.5) % 5}`;
+  const V = cutHeights(H, cut);
+  // Tunnels at the height the land is cut down to, by tile.
+  const shown = new Map<number, Tunnel>();
+  for (const t of analysis.tunnels.values()) if (t.z === cut) for (const i of t.tiles) shown.set(i, t);
   for (let y = 0; y < lvl.h; y++) {
     for (let x = 0; x < lvl.w; x++) {
       const i = y * lvl.w + x;
+      if (isCut(lvl, H, cut, x, y)) {
+        // Bare land where the earth is cut away, and any tunnel at this height in it.
+        const t = tileSlope(V, lvl.w, x, y);
+        const [px, py] = project(L, x, y, t.z);
+        sprite(ctx, BARE + slopeSprite(t.s), px, py);
+        const tunnel = shown.get(i);
+        if (tunnel) {
+          sprite(ctx, bareTrack(tunnel.dir), px, py);
+          const tint = pieceTint(analysis.pieceColors.get(tunnelKey(tunnel)), s.time);
+          const p = straightPiece(tunnel.dir);
+          if (tint) {
+            fillPoly(ctx, L, piecePolygon(lvl, V, x, y, p), tint);
+            sprite(ctx, OVERLAY[PIECE_BITS[p]], px, py);
+          }
+        }
+        continue;
+      }
       const t = tileSlope(H, lvl.w, x, y);
       const [px, py] = project(L, x, y, t.z);
       const kind = lvl.terrain[i];
@@ -448,6 +479,22 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         sprite(ctx, GRASS + slopeSprite(t.s), px, py);
         continue;
       }
+      if (isTunnel(mask)) {
+        // OpenTTD's tunnel entrance: the back part here, the front part with the things that stand up.
+        const tunnel = analysis.tunnels.get(i);
+        if (!tunnel) continue;
+        const d = inward(tunnel, i);
+        sprite(ctx, TUNNEL_SPRITE + d * 2, px, py);
+        const tint = pieceTint(analysis.pieceColors.get(tunnelKey(tunnel)), s.time);
+        if (tint) {
+          // Colour the track up to the portal.
+          const [ox, oy] = edgeMid(x, y, opp(d));
+          const ax = DY[d] ? 0.19 : 0, ay = DX[d] ? 0.19 : 0;
+          const mx = x + 0.5, my = y + 0.5;
+          fillPoly(ctx, L, [[ox - ax, oy - ay, t.z], [ox + ax, oy + ay, t.z], [mx + ax, my + ay, t.z], [mx - ax, my - ay, t.z]], tint);
+        }
+        continue;
+      }
       drawTrackTile(ctx, px, py + t.z * Z, t.s, t.z, maskToBits(mask));
       // Colour the ballast of each piece in the colour of the trains that use it,
       // then lay its rails again on top where the piece is level (OpenGFX has
@@ -457,18 +504,20 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         if (!hasPiece(mask, p)) continue;
         const tint = pieceTint(analysis.pieceColors.get(i * 6 + p), s.time);
         if (!tint) continue;
+        fillPoly(ctx, L, piecePolygon(lvl, H, x, y, p), tint);
         const [a, b] = PIECES[p];
-        const za = edgeZ(lvl, H, x, y, a), zb = edgeZ(lvl, H, x, y, b);
-        fillPoly(ctx, L, piecePolygon(x, y, p, za, zb), tint);
-        if (za === zb) sprite(ctx, OVERLAY[PIECE_BITS[p]], ...project(L, x, y, za));
+        const za = edgeZ(lvl, H, x, y, a);
+        if (za === edgeZ(lvl, H, x, y, b)) sprite(ctx, OVERLAY[PIECE_BITS[p]], ...project(L, x, y, za));
       }
       ctx.restore();
-      if (isRamp(mask)) drawRampMouth(ctx, L, x, y, rampUp(mask), t.z, true);
     }
   }
 }
 
-function fillPoly(ctx: CanvasRenderingContext2D, L: Layout, pts: Point3[], fill: string | CanvasGradient) {
+/** The way into the tunnel at its entrance i. */
+const inward = (t: Tunnel, i: number): Dir => (i === t.a ? t.dir : opp(t.dir));
+
+function fillPoly(ctx: CanvasRenderingContext2D, L: Layout, pts: Point3[], fill: string) {
   ctx.fillStyle = fill;
   ctx.beginPath();
   for (const pt of pts) ctx.lineTo(...project(L, ...pt));
@@ -476,55 +525,15 @@ function fillPoly(ctx: CanvasRenderingContext2D, L: Layout, pts: Point3[], fill:
   ctx.fill();
 }
 
-/**
- * The opening of a tunnel entrance on a tile whose high edge is `up`, at
- * height z. Seen from above (`down`) the track sinks into the dark towards
- * the far edge; seen from below it climbs towards daylight at the high edge.
- */
-function drawRampMouth(ctx: CanvasRenderingContext2D, L: Layout, x: number, y: number, up: Dir, z: number, down: boolean) {
-  const lo = opp(up);
-  const [ux, uy] = edgeMid(x, y, up), [lx, ly] = edgeMid(x, y, lo);
-  // Half the opening's width, across the track.
-  const ax = DY[up] ? 0.3 : 0, ay = DX[up] ? 0.3 : 0;
-  const [sx0, sy0] = project(L, ux, uy, z), [sx1, sy1] = project(L, lx, ly, z);
-  const g = ctx.createLinearGradient(sx0, sy0, sx1, sy1);
-  if (down) {
-    g.addColorStop(0, 'rgba(12, 8, 4, 0.05)');
-    g.addColorStop(0.45, 'rgba(12, 8, 4, 0.5)');
-    g.addColorStop(1, 'rgba(12, 8, 4, 0.97)');
-  } else {
-    g.addColorStop(0, 'rgba(255, 238, 190, 0.6)');
-    g.addColorStop(0.55, 'rgba(255, 238, 190, 0.12)');
-    g.addColorStop(1, 'rgba(255, 238, 190, 0)');
-  }
-  const side = (k: number, fx: number, fy: number): Point3 => [fx + ax * k, fy + ay * k, z];
-  fillPoly(ctx, L, [side(-1, ux, uy), side(1, ux, uy), side(1, lx, ly), side(-1, lx, ly)], g);
-  // Stone kerbs along both sides, and a lintel across the end the track disappears into.
-  const line = (a: Point3, b: Point3, color: string, width: number) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    ctx.moveTo(...project(L, ...a));
-    ctx.lineTo(...project(L, ...b));
-    ctx.stroke();
-  };
-  ctx.lineCap = 'round';
-  for (const k of [-1, 1]) line(side(k, ux, uy), side(k, lx, ly), '#cfc6b3', 2);
-  const [ex, ey] = down ? [lx, ly] : [ux, uy];
-  line(side(-1.15, ex, ey), side(1.15, ex, ey), down ? '#cfc6b3' : '#fff4d6', 3);
-}
-
-/** The cut faces of the land along the two front edges of the map, from the ground on view down. */
+/** The cut faces of the land along the two front edges of the map. */
 function drawSkirt(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
   const { level: lvl } = s;
-  const H = s.state.heights;
+  const H = cutHeights(s.state.heights, s.cut);
   const W1 = lvl.w + 1;
-  const under = s.layer > 0;
-  const top = (cx: number, cy: number) => (under ? layerZ(s.layer) : H[cy * W1 + cx]);
-  const base = (under ? layerZ(s.layer) : 0) - SKIRT;
+  const base = -1.5;
   const face = (pts: [number, number][], fill: string) => {
     ctx.beginPath();
-    for (const [cx, cy] of pts) ctx.lineTo(...project(L, cx, cy, top(cx, cy)));
+    for (const [cx, cy] of pts) ctx.lineTo(...project(L, cx, cy, H[cy * W1 + cx]));
     for (let k = pts.length - 1; k >= 0; k--) ctx.lineTo(...project(L, pts[k][0], pts[k][1], base));
     ctx.closePath();
     ctx.fillStyle = fill;
@@ -535,87 +544,12 @@ function drawSkirt(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
   // Strata lines.
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.18)';
   ctx.lineWidth = 1;
-  for (let z = base + SKIRT; z >= base; z -= 0.5) {
+  for (let z = 0; z >= base; z -= 0.5) {
     ctx.beginPath();
     ctx.moveTo(...project(L, lvl.w, 0, z));
     ctx.lineTo(...project(L, lvl.w, lvl.h, z));
     ctx.lineTo(...project(L, 0, lvl.h, z));
     ctx.stroke();
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Underground: a flat layer of earth with tunnels, and faint outlines of what
-// lies above.
-
-const EARTH = ['#5b4630', '#574330', '#5f4a33', '#54412d'];
-const TUNNEL_BALLAST = '#8b8273';
-
-function drawUnderground(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
-  const { level: lvl, state, analysis } = s;
-  const { tracks } = state;
-  const v = s.layer, z = layerZ(v), wh = lvl.w * lvl.h;
-  const diamond = (x: number, y: number): Point3[] => [[x, y, z], [x + 1, y, z], [x + 1, y + 1, z], [x, y + 1, z]];
-  // Earth, a little uneven, with a faint grid.
-  for (let y = 0; y < lvl.h; y++) {
-    for (let x = 0; x < lvl.w; x++) fillPoly(ctx, L, diamond(x, y), EARTH[Math.floor(hash(y * lvl.w + x + v * 131, 7) * EARTH.length)]);
-  }
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let k = 0; k <= lvl.w; k++) {
-    ctx.moveTo(...project(L, k, 0, z));
-    ctx.lineTo(...project(L, k, lvl.h, z));
-  }
-  for (let k = 0; k <= lvl.h; k++) {
-    ctx.moveTo(...project(L, 0, k, z));
-    ctx.lineTo(...project(L, lvl.w, k, z));
-  }
-  ctx.stroke();
-
-  // What lies above: water and houses on the surface, and track on the layers above.
-  for (let y = 0; y < lvl.h; y++) {
-    for (let x = 0; x < lvl.w; x++) {
-      const t = lvl.terrain[y * lvl.w + x];
-      if (t === '~') fillPoly(ctx, L, diamond(x, y), 'rgba(70, 140, 230, 0.28)');
-      else if (t === 'H') fillPoly(ctx, L, [[x + 0.15, y + 0.15, z], [x + 0.85, y + 0.15, z], [x + 0.85, y + 0.85, z], [x + 0.15, y + 0.85, z]], 'rgba(235, 225, 205, 0.16)');
-    }
-  }
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 2;
-  for (let u = 0; u < v; u++) {
-    ctx.strokeStyle = `rgba(255, 255, 255, ${0.32 / (v - u)})`;
-    ctx.beginPath();
-    for (let i = 0; i < wh; i++) {
-      // Entrances down into this layer are drawn in full below.
-      if (u === v - 1 && isRamp(tracks[u * wh + i])) continue;
-      const x = i % lvl.w, y = Math.floor(i / lvl.w);
-      for (const link of linksAt(lvl, tracks, u, i, false)) {
-        ctx.moveTo(...project(L, ...edgeMid(x, y, link.a), z));
-        ctx.lineTo(...project(L, ...edgeMid(x, y, link.b), z));
-      }
-    }
-    ctx.stroke();
-  }
-
-  // Track on this layer.
-  for (let y = 0; y < lvl.h; y++) {
-    for (let x = 0; x < lvl.w; x++) {
-      const i = y * lvl.w + x;
-      const k = v * wh + i;
-      const m = tracks[k], above = tracks[k - wh];
-      // A tunnel entrance going down from here, or one coming down from above.
-      const ramp = isRamp(m) ? m : isRamp(above) ? above : 0;
-      const pieces: [number, number][] = ramp ? [[rampPiece(ramp), (isRamp(m) ? k : k - wh) * 6 + rampPiece(ramp)]] : [];
-      if (!ramp) for (let p = 0; p < 6; p++) if (hasPiece(m, p)) pieces.push([p, k * 6 + p]);
-      for (const [p] of pieces) fillPoly(ctx, L, piecePolygon(x, y, p, z, z, 0.24), TUNNEL_BALLAST);
-      for (const [p, key] of pieces) {
-        const tint = pieceTint(analysis.pieceColors.get(key), s.time);
-        if (tint) fillPoly(ctx, L, piecePolygon(x, y, p, z, z), tint);
-        sprite(ctx, OVERLAY[PIECE_BITS[p]], ...project(L, x, y, z));
-      }
-      if (ramp) drawRampMouth(ctx, L, x, y, rampUp(ramp), z, isRamp(m));
-    }
   }
 }
 
@@ -653,7 +587,7 @@ function drawGateTrack(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, front
   const { level: lvl } = s;
   for (const g of lvl.gates) {
     if ((g.dir === 1 || g.dir === 2) !== front) continue;
-    const z = edgeZ(lvl, s.state.heights, g.x, g.y, g.dir);
+    const z = edgeZ(lvl, cutHeights(s.state.heights, s.cut), g.x, g.y, g.dir);
     const [px, py] = project(L, g.x + DX[g.dir], g.y + DY[g.dir], z);
     const { canvas, ox, oy } = fadedTrack(g.dir === 0 || g.dir === 2 ? 1012 : 1011, g.dir);
     ctx.drawImage(canvas, Math.round(px) + ox, Math.round(py) + oy);
@@ -662,8 +596,9 @@ function drawGateTrack(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, front
 
 function drawGateMarks(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
   const { level: lvl, analysis } = s;
+  const V = cutHeights(s.state.heights, s.cut);
   lvl.gates.forEach((g, gi) => {
-    const z = edgeZ(lvl, s.state.heights, g.x, g.y, g.dir);
+    const z = edgeZ(lvl, V, g.x, g.y, g.dir);
     const [mx, my] = edgeMid(g.x, g.y, g.dir);
     const ox = DX[g.dir], oy = DY[g.dir];
     // An arrow lying on the ground just off the map, pointing the way trains go.
@@ -840,13 +775,27 @@ function sortThings(things: Thing[]): Thing[] {
   return out;
 }
 
+/** Thin ground boxes along each edge of a tile, for things that stand along it. */
+const EDGE_BOX = (x: number, y: number, d: Dir): [number, number, number, number] => {
+  const t = 0.06;
+  return d === 0 ? [x, x + 1, y, y + t] : d === 1 ? [x + 1 - t, x + 1, y, y + 1] : d === 2 ? [x, x + 1, y + 1 - t, y + 1] : [x, x + t, y, y + 1];
+};
+
 function sceneryThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: Thing[]) {
   const { level: lvl } = s;
   const { tracks, heights: H } = s.state;
   for (let y = 0; y < lvl.h; y++) {
     for (let x = 0; x < lvl.w; x++) {
       const i = y * lvl.w + x;
+      if (isCut(lvl, H, s.cut, x, y)) continue;
       const kind = lvl.terrain[i];
+      const tunnel = isTunnel(tracks[i]) ? s.analysis.tunnels.get(i) : undefined;
+      if (tunnel) {
+        // The front of the portal: the hillside over the tunnel mouth, as OpenTTD sorts it, along the inner edge.
+        const d = inward(tunnel, i);
+        out.push(thing(ctx, L, TUNNEL_SPRITE + d * 2 + 1, [x + 15 / 16, y + 15 / 16, tunnel.z], EDGE_BOX(x, y, d)));
+        continue;
+      }
       // Trees are cleared where track is laid.
       if (kind === 'T' && !tracks[i]) {
         const count = 2 + Math.floor(hash(i, 3) * 3);
@@ -890,14 +839,18 @@ function polylineSampler(pts: PathPoint[]) {
   return { total, at };
 }
 
-/** How a point on a train's way looks from `layer`: its height and opacity, or null where it can't be seen. */
-function seenFrom(p: PathPoint, layer: number): { z: number; alpha: number } | null {
-  const t = p[4];
-  if (t === layer) return { z: p[2], alpha: 1 };
-  // Going into the ground at an entrance on this layer, or coming out of one from the layer above.
-  if (t > layer && t < layer + 1) return { z: p[2], alpha: layer + 1 - t };
-  if (t < layer && t > layer - 1) return { z: p[3], alpha: t - layer + 1 };
-  return null;
+/**
+ * Whether a train is seen at a point of its way: in the open where the land
+ * isn't cut away, in a tunnel only up to the middle of the entrance tile (as
+ * OpenTTD hides trains a little way into the portal), or anywhere in a tunnel
+ * at the height the land is cut down to.
+ */
+function trainSeen(lvl: Level, H: Heights, cut: number | null, p: PathPoint): boolean {
+  const [fx, fy, , tunnel, depth] = p;
+  if (cut !== null && tunnel === cut) return true;
+  if (tunnel >= 0 && depth >= 0.5) return false;
+  const x = Math.min(lvl.w - 1, Math.max(0, Math.floor(fx))), y = Math.min(lvl.h - 1, Math.max(0, Math.floor(fy)));
+  return !isCut(lvl, H, cut, x, y);
 }
 
 const CAR = 0.5; // car length in tiles, as in OpenTTD
@@ -915,7 +868,8 @@ function view(dx: number, dy: number) {
 }
 
 /** A train comes in from beyond the entry gate, runs through and leaves beyond the exit, again and again. */
-function trainThings(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, layer: number, path: PathPoint[], color: string, time: number, seed: number, out: Thing[]) {
+function trainThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, path: PathPoint[], color: string, seed: number, out: Thing[]) {
+  const { level: lvl, time } = s;
   const { total, at } = polylineSampler(path);
   const len = CAR * CARS;
   const travel = total - len;
@@ -934,21 +888,20 @@ function trainThings(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, layer
     const [ax, ay] = at(mid - CAR * 0.4);
     const [bx, by] = at(mid + CAR * 0.4);
     const p = at(mid);
-    const seen = seenFrom(p, layer);
-    if (!seen) continue;
+    if (!trainSeen(lvl, s.state.heights, s.cut, p)) continue;
     const name = `${(k === CARS - 1 ? ENGINE : WAGON) + view(bx - ax, by - ay)}/${color}`;
     const l = Math.hypot(bx - ax, by - ay) || 1;
     const hx = Math.abs(bx - ax) / l * 0.22 + 0.08, hy = Math.abs(by - ay) / l * 0.22 + 0.08;
-    out.push(thing(ctx, L, name, [p[0], p[1], seen.z], [p[0] - hx, p[0] + hx, p[1] - hy, p[1] + hy], fade(p[0], p[1]) * seen.alpha));
+    out.push(thing(ctx, L, name, [p[0], p[1], p[2]], [p[0] - hx, p[0] + hx, p[1] - hy, p[1] + hy], fade(p[0], p[1])));
   }
 }
 
 // ---------------------------------------------------------------------------
 // Markers drawn over everything.
 
-function drawBreaks(ctx: CanvasRenderingContext2D, L: Layout, breaks: Mark[], layer: number) {
-  for (const [bx, by, bz, bl] of breaks) {
-    if (bl !== layer) continue;
+function drawBreaks(ctx: CanvasRenderingContext2D, L: Layout, breaks: Point3[], cut: number | null) {
+  for (const [bx, by, bz] of breaks) {
+    if (cut !== null && bz > cut) continue;
     const [x, y] = project(L, bx, by, bz + 0.5);
     cross(ctx, x, y, CONFLICT);
   }
@@ -971,9 +924,8 @@ function cross(ctx: CanvasRenderingContext2D, x: number, y: number, fill: string
   ctx.stroke();
 }
 
-function outlineTile(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, s: State, layer: number, x: number, y: number) {
-  const z = layerZ(layer);
-  const [hw, hs, he, hn] = layer ? [z, z, z, z] : topCorners(lvl, s, x, y);
+function outlineTile(ctx: CanvasRenderingContext2D, L: Layout, lvl: Level, s: State, cut: number | null, x: number, y: number) {
+  const [hw, hs, he, hn] = topCorners(lvl, s, x, y, cut);
   ctx.beginPath();
   ctx.lineTo(...project(L, x, y, hn));
   ctx.lineTo(...project(L, x + 1, y, he));
@@ -1012,28 +964,40 @@ function drawHover(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, h: Hover)
   const bad = h.kind !== 'tile' && !!h.problem;
   const removing = h.kind === 'tile' || h.removing;
   const color = removing || bad ? 'rgba(255,60,60,0.95)' : 'rgba(255,255,255,0.9)';
-  outlineTile(ctx, L, lvl, state, s.layer, h.x, h.y);
-  ctx.strokeStyle = h.kind !== 'tile' ? (removing || bad ? 'rgba(255,60,60,0.5)' : 'rgba(255,255,255,0.4)') : color;
+  if (h.kind === 'tunnel') {
+    // Both entrances, and the tunnel between them, straight and level.
+    const t = h.tunnel;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    for (const i of t ? [t.a, t.b] : [h.y * lvl.w + h.x]) {
+      outlineTile(ctx, L, lvl, state, s.cut, i % lvl.w, Math.floor(i / lvl.w));
+      ctx.stroke();
+    }
+    if (!t) {
+      if (bad) cross(ctx, ...project(L, h.x + 0.5, h.y + 0.5, tileSlope(state.heights, lvl.w, h.x, h.y).z + 0.5), CONFLICT);
+      return;
+    }
+    const ends = [t.a, t.b].map((i, k) => project(L, ...edgeMid(i % lvl.w, Math.floor(i / lvl.w), k ? t.dir : opp(t.dir)), t.z));
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.moveTo(...ends[0]);
+    ctx.lineTo(...ends[1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (bad) cross(ctx, (ends[0][0] + ends[1][0]) / 2, (ends[0][1] + ends[1][1]) / 2, CONFLICT);
+    return;
+  }
+  outlineTile(ctx, L, lvl, state, s.cut, h.x, h.y);
+  ctx.strokeStyle = h.kind === 'piece' ? (removing || bad ? 'rgba(255,60,60,0.5)' : 'rgba(255,255,255,0.4)') : color;
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  if (h.kind === 'tile') return;
-  // The piece a tap would lay (white) or take up (red); for an entrance, an arrow the way down.
-  const [a, b] = h.kind === 'ramp' ? [h.up, opp(h.up)] : PIECES[h.piece];
-  const pa = project(L, ...edgeMid(h.x, h.y, a), trackZ(lvl, state.heights, s.layer, h.x, h.y, a));
-  const pb = project(L, ...edgeMid(h.x, h.y, b), trackZ(lvl, state.heights, s.layer, h.x, h.y, b));
-  if (h.kind === 'ramp') {
-    const dx = pb[0] - pa[0], dy = pb[1] - pa[1], l = Math.hypot(dx, dy) || 1;
-    const ux = dx / l, uy = dy / l, r = 7;
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(pb[0] + ux * 2, pb[1] + uy * 2);
-    ctx.lineTo(pb[0] - ux * r - uy * r * 0.8, pb[1] - uy * r + ux * r * 0.8);
-    ctx.lineTo(pb[0] - ux * r + uy * r * 0.8, pb[1] - uy * r - ux * r * 0.8);
-    ctx.closePath();
-    ctx.fill();
-    pb[0] -= ux * r;
-    pb[1] -= uy * r;
-  }
+  if (h.kind !== 'piece') return;
+  // The piece a tap would lay (white) or take up (red).
+  const [a, b] = PIECES[h.piece];
+  const pa = project(L, ...edgeMid(h.x, h.y, a), edgeZ(lvl, state.heights, h.x, h.y, a));
+  const pb = project(L, ...edgeMid(h.x, h.y, b), edgeZ(lvl, state.heights, h.x, h.y, b));
   ctx.strokeStyle = color;
   ctx.lineWidth = 4;
   ctx.lineCap = 'round';
@@ -1053,25 +1017,19 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene) {
   const L = layout(s.level);
   if (!atlasReady) return;
   ctx.imageSmoothingEnabled = false;
-  const surface = s.layer === 0;
+  drawGateTrack(ctx, s, L, false);
+  drawGround(ctx, s, L);
+  drawSkirt(ctx, s, L);
+  drawGateTrack(ctx, s, L, true);
+
   const things: Thing[] = [];
-  if (surface) {
-    drawGateTrack(ctx, s, L, false);
-    drawGround(ctx, s, L);
-    drawSkirt(ctx, s, L);
-    drawGateTrack(ctx, s, L, true);
-    sceneryThings(ctx, s, L, things);
-  } else {
-    // The layers of earth above are lifted off: only this one is drawn.
-    drawUnderground(ctx, s, L);
-    drawSkirt(ctx, s, L);
-  }
+  sceneryThings(ctx, s, L, things);
   s.analysis.routes.forEach((r, k) => {
-    if (r.path && !r.conflict) trainThings(ctx, L, s.level, s.layer, r.path, r.color, s.time, k, things);
+    if (r.path && !r.conflict) trainThings(ctx, L, s, r.path, r.color, k, things);
   });
   for (const t of sortThings(things)) t.draw();
 
-  drawBreaks(ctx, L, s.analysis.breaks, s.layer);
-  if (surface) drawGateMarks(ctx, s, L);
+  drawBreaks(ctx, L, s.analysis.breaks, s.cut);
+  drawGateMarks(ctx, s, L);
   if (s.hover) drawHover(ctx, L, s, s.hover);
 }

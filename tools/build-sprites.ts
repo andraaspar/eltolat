@@ -25,6 +25,7 @@ const PUBLIC = new URL('../public/opengfx/', import.meta.url).pathname;
 const INFRA = 'sprites/png/infrastructure/infra06.png';
 const LANDSCAPE = 'sprites/png/landscape/landscape031.png';
 const GRASS = 'sprites/png/terrain/grass-temperate.gimp.png';
+const BARE = 'sprites/png/terrain/bare-03-temperate.png';
 const HOUSES = 'sprites/png/houses/buildings.png';
 const ENGINES = 'sprites/png/trains/temperate_engines_28px.png';
 const WAGONS = 'sprites/png/trains/temperate_railwagons_28px.png';
@@ -45,6 +46,18 @@ const GROUND_TILES: [number, number, number, number][] = [
 const PLAIN: Def[] = [
   // Grass on every slope: flat, the 14 other non-steep slopes, then the 4 steep ones.
   ...GROUND_TILES.map(([x, y, h, oy], k): Def => [3981 + k, GRASS, x, y, 64, h, -31, oy]),
+  // Bare land on every slope, in the same order.
+  ...GROUND_TILES.map(([x, y, h, oy], k): Def => [3924 + k, BARE, x, y, 64, h, -31, oy]),
+  // Rail tunnel entrances, by direction into the tunnel (NE, SE, SW, NW): the
+  // back part, drawn as ground, then the front part, drawn over what is behind it.
+  [2365, INFRA, 466, 3608, 64, 39, -31, -8],
+  [2366, INFRA, 546, 3608, 64, 39, -31, -38],
+  [2367, INFRA, 626, 3608, 64, 23, -31, 0],
+  [2368, INFRA, 706, 3608, 64, 23, -31, -30],
+  [2369, INFRA, 2, 3672, 64, 23, -31, 0],
+  [2370, INFRA, 82, 3672, 64, 23, -31, -30],
+  [2371, INFRA, 162, 3672, 64, 39, -31, -8],
+  [2372, INFRA, 242, 3672, 64, 39, -31, -38],
   // Rail overlays (one track bit each, no ground): X, Y, upper, lower, right, left.
   [1005, INFRA, 66, 8, 40, 21, -19, 5],
   [1006, INFRA, 114, 8, 40, 21, -19, 5],
@@ -138,6 +151,17 @@ const EXTRA: [string, string, number, number, number, number, number, number][] 
   ['fh3', LANDSCAPE, 2, 2072, 64, 33, -31, -9],
 ];
 
+/**
+ * Toolbar buttons, at OpenGFX's double size (its 2x alternative sprites),
+ * named gui/ and their base sprite number: rail N-S, NE, E-W, NW; rail
+ * tunnel; dynamite; raise and lower land; landscaping (trees); towns.
+ */
+const GUI2X = 'sprites/png/gui/gui2x.png';
+const GUI: [number, number, number][] = [
+  [1251, 482, 200], [1252, 530, 200], [1253, 578, 200], [1254, 626, 200],
+  [2430, 2, 328], [703, 98, 72], [694, 2, 72], [695, 50, 72], [742, 722, 136], [4077, 98, 392],
+];
+
 /** Sprites drawn in each line's colour (OpenTTD's company colour). */
 const COMPANY: Def[] = [
   // SH/Hendry 25 diesel engine, 4 views (N, NE, E, SE; the other 4 mirror these).
@@ -163,6 +187,17 @@ const REMAPS: Record<string, number[]> = {
   D: range(0x88), // purple
   E: [0x52, 0x53, 0x54, 0x55, 0xce, 0xcf, 0xd0, 0xd1], // green
 };
+
+// OpenTTD's PALETTE_TO_BARE_LAND (sprite 791 in base-0775-recolor.pnml): rail
+// on bare land, as OpenTTD draws track on barren ground. Used for track in
+// tunnels, seen with the land above cut away.
+const BARE_LAND = new Map([
+  [0x1c, 0x7c], [0x1d, 0x7e], [0x1e, 0x3a],
+  [0x51, 0x69], [0x52, 0x6a], [0x53, 0x6b], [0x54, 0x6c], [0x55, 0x6d], [0x56, 0x6d],
+  [0x5a, 0x7b], [0x5d, 0x7d], [0x5e, 0x7f],
+]);
+/** Flat rail along game Y and X, to recolour. */
+const ON_BARE_LAND = [1011, 1012];
 
 // Water: palette 0xD9..0xDD, cycled for a gentle shimmer.
 const WATER: Def = [4061, 'sprites/png/terrain/waterfeatures/seashore_temperate.gimp.png', 1, 1, 64, 31, -31, 0];
@@ -221,6 +256,8 @@ for (const [color, ramp] of Object.entries(REMAPS)) {
   const remap = new Map(ramp.map((to, k) => [CC_START + k, to]));
   for (const def of COMPANY) sprites.push(cut(def, `${def[0]}/${color}`, remap));
 }
+for (const [n, x, y] of GUI) sprites.push(cut([n, GUI2X, x, y, 40, 40, 0, 0], `gui/${n}`));
+for (const n of ON_BARE_LAND) sprites.push(cut(PLAIN.find((d) => d[0] === n)!, `${n}/bare`, BARE_LAND));
 for (let f = 0; f < WATER_RAMP.length; f++) {
   const remap = new Map(WATER_RAMP.map((from, k) => [from, WATER_RAMP[(k + f) % WATER_RAMP.length]]));
   sprites.push(cut(WATER, `${WATER[0]}/${f}`, remap));
@@ -252,7 +289,7 @@ for (const s of sprites) {
 
 mkdirSync(OUT, { recursive: true });
 writeFileSync(join(OUT, 'sprites.png'), encode({ width: ATLAS_W, height: ATLAS_H, data: atlas, depth: 8, channels: 4 }));
-writeFileSync(join(OUT, 'sprites.json'), JSON.stringify({ frames }, null, 0).replace(/\],/g, '],\n') + '\n');
+writeFileSync(join(OUT, 'sprites.json'), JSON.stringify({ size: [ATLAS_W, ATLAS_H], frames }, null, 0).replace(/\],/g, '],\n') + '\n');
 copyFileSync(join(src, 'LICENSE'), join(OUT, 'LICENSE'));
 
 let commit = 'unknown';

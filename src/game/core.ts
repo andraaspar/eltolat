@@ -9,11 +9,10 @@
 // Trains come in from beyond the map at an entry gate on its edge and must
 // leave by the exit gate of the same colour.
 //
-// Under the surface (layer 0) lie DEPTH layers of earth (layers 1, 2, ...),
-// where track runs in tunnels. A tunnel tile holds a single piece, or two
-// diagonals on opposite corners: tunnels never cross or join. A tunnel
-// entrance is a straight ramp on one tile, from its high edge on one layer to
-// the opposite edge on the layer below; it fills that tile on both layers.
+// Tunnels follow OpenTTD's rules (tunnelbridge_cmd.cpp): an entrance sits on
+// an inclined slope, and the tunnel runs straight and level into the hill, at
+// the height of the entrance's foot, to the first tile at that height, which
+// must slope the opposite way. Tunnels at the same height may not cross.
 
 import {
   F_INVALID,
@@ -22,6 +21,10 @@ import {
   maskToBits,
   MAX_HEIGHT,
   railFoundation,
+  SLOPE_NE,
+  SLOPE_NW,
+  SLOPE_SE,
+  SLOPE_SW,
   terraformCorner,
   tileSlope,
   trackSurvives,
@@ -44,30 +47,8 @@ export const TREE_COST = 50;
 export const FOUNDATION_COST = 50;
 /** Moving one corner of land one step up or down. */
 export const TERRAFORM_COST = 50;
-/** A tunnel piece. */
+/** Each tile of a tunnel, both entrances included. */
 export const TUNNEL_COST = 150;
-/** A tunnel entrance, its ramp included. */
-export const PORTAL_COST = 300;
-
-/** Layers of earth under the surface. Layer 0 is the surface, DEPTH the deepest. */
-export const DEPTH = 3;
-export const LAYERS = DEPTH + 1;
-/** Height of an underground layer's track, in height steps. */
-export const layerZ = (layer: number) => -1.5 * layer;
-
-/** Mask bit: the tile holds a tunnel entrance going down from this layer, along its straight piece. */
-export const RAMP = 64;
-/** Mask bit: the entrance's high edge is the straight's second edge (S or W), not its first (N or E). */
-export const RAMP_FLIP = 128;
-/** The mask of a tunnel entrance whose high edge is `up`. */
-export const rampMask = (up: Dir) => RAMP | (up === N || up === S ? 1 : 2) | (up === S || up === W ? RAMP_FLIP : 0);
-export const isRamp = (mask: number) => (mask & RAMP) !== 0;
-/** The straight piece a tunnel entrance runs along. */
-export const rampPiece = (mask: number) => (mask & 2 ? 1 : 0);
-/** The high edge of a tunnel entrance, where it meets its own layer. */
-export const rampUp = (mask: number): Dir => PIECES[rampPiece(mask)][mask & RAMP_FLIP ? 1 : 0];
-/** Underground, a tile holds one piece or two diagonals on opposite corners. */
-export const tunnelMaskOk = (mask: number) => (mask & (mask - 1)) === 0 || mask === 0b010100 || mask === 0b101000;
 
 /** Line colours: the middle of OpenTTD's red, blue, yellow, purple and green company colours. */
 export const COLORS: Record<string, string> = {
@@ -125,11 +106,15 @@ export interface Level {
   budget?: number;
 }
 
-/**
- * One bitmask per tile and layer, layer by layer (surface first): bit p set
- * means piece p is laid there; RAMP marks a tunnel entrance.
- */
+/** One bitmask per tile: bit p set means piece p is laid there; TUNNEL marks a tunnel entrance. */
 export type Tracks = Uint8Array;
+
+/** Mask bit of a tunnel entrance. Its mask also holds the straight piece the tunnel runs along. */
+export const TUNNEL = 64;
+export const isTunnel = (mask: number) => (mask & TUNNEL) !== 0;
+/** The straight piece along direction d. */
+export const straightPiece = (d: Dir) => (d === N || d === S ? 0 : 1);
+export const tunnelMask = (d: Dir) => TUNNEL | (1 << straightPiece(d));
 
 /** What the player changes: the track and the ground. */
 export interface State {
@@ -159,10 +144,6 @@ const outward = (d: Dir): Vec => [DX[d] * 2, DY[d] * 2];
 
 export const inBounds = (lvl: Level, x: number, y: number) => x >= 0 && y >= 0 && x < lvl.w && y < lvl.h;
 export const buildable = (lvl: Level, i: number) => lvl.terrain[i] === '.' || lvl.terrain[i] === 'T';
-/** Tracks for a level, all layers empty. */
-export const emptyTracks = (lvl: Level): Tracks => new Uint8Array(LAYERS * lvl.w * lvl.h);
-/** The mask of tile i on the layer above holds a tunnel entrance that comes down into this one. */
-export const rampAbove = (lvl: Level, tracks: Tracks, layer: number, i: number) => layer > 0 && isRamp(tracks[(layer - 1) * lvl.w * lvl.h + i]);
 
 // ---------------------------------------------------------------------------
 // Levels
@@ -254,9 +235,96 @@ export function edgeZ(lvl: Level, H: Heights, x: number, y: number, d: Dir): num
   return d === N ? Math.max(n, e) : d === E ? Math.max(e, s) : d === S ? Math.max(s, w) : Math.max(w, n);
 }
 
-/** Height of track on `layer` where it crosses edge d of tile (x, y). */
-export function trackZ(lvl: Level, H: Heights, layer: number, x: number, y: number, d: Dir): number {
-  return layer ? layerZ(layer) : edgeZ(lvl, H, x, y, d);
+// ---------------------------------------------------------------------------
+// Tunnels
+
+/** OpenTTD's GetInclinedSlopeDirection: the way an inclined slope goes up, or -1. */
+export function inclinedDir(s: number): Dir | -1 {
+  return s === SLOPE_NE ? N : s === SLOPE_SE ? E : s === SLOPE_SW ? S : s === SLOPE_NW ? W : -1;
+}
+
+export interface Tunnel {
+  /** The entrances: a, and b in direction dir from it. */
+  a: number;
+  b: number;
+  dir: Dir;
+  /** Height of the track in the tunnel: the foot of both entrances. */
+  z: number;
+  /** Every tile it runs under or through, a and b included. */
+  tiles: number[];
+}
+
+/**
+ * OpenTTD's CmdBuildTunnel, as far as the land goes: the tunnel that an
+ * entrance on tile i would make, or why there can't be one.
+ */
+export function tunnelFrom(lvl: Level, H: Heights, i: number): Tunnel | string {
+  let x = i % lvl.w, y = Math.floor(i / lvl.w);
+  const start = tileSlope(H, lvl.w, x, y);
+  const dir = inclinedDir(start.s);
+  if (dir === -1) return 'A tunnel needs a slope that runs straight up into the hill.';
+  const tiles = [i];
+  for (;;) {
+    x += DX[dir];
+    y += DY[dir];
+    if (!inBounds(lvl, x, y)) return 'The tunnel would come out beyond the edge of the map.';
+    const j = y * lvl.w + x;
+    tiles.push(j);
+    const t = tileSlope(H, lvl.w, x, y);
+    if (t.z !== start.z) continue;
+    if (inclinedDir(t.s) !== opp(dir)) return 'Unable to dig out the land for the other end of the tunnel.';
+    return { a: i, b: j, dir, z: start.z, tiles };
+  }
+}
+
+/** The tunnels laid, each once. */
+export function tunnelsOf(lvl: Level, s: State): Tunnel[] {
+  const out: Tunnel[] = [];
+  for (let i = 0; i < s.tracks.length; i++) {
+    if (!isTunnel(s.tracks[i])) continue;
+    const t = tunnelFrom(lvl, s.heights, i);
+    if (typeof t !== 'string' && t.a < t.b) out.push(t);
+    else if (typeof t !== 'string' && !isTunnel(s.tracks[t.b])) out.push(t);
+  }
+  return out;
+}
+
+/** The other entrance of the tunnel whose entrance is on tile i, by entrance. */
+export function tunnelPartners(lvl: Level, s: State): Map<number, Tunnel> {
+  const m = new Map<number, Tunnel>();
+  for (const t of tunnelsOf(lvl, s)) m.set(t.a, t).set(t.b, t);
+  return m;
+}
+
+/** Tunnels at the same height may not cross or overlap, as in OpenTTD. */
+const tunnelsClash = (t: Tunnel, u: Tunnel) => t.z === u.z && t.tiles.some((i) => u.tiles.includes(i));
+
+/** Why a tunnel can't be dug from tile i, or null if it can. */
+export function tunnelProblem(lvl: Level, s: State, i: number): string | null {
+  const t = tunnelFrom(lvl, s.heights, i);
+  if (typeof t === 'string') return t;
+  for (const end of [t.a, t.b]) {
+    if (lvl.terrain[end] === 'H') return 'A house is in the way.';
+    if (lvl.terrain[end] === '~') return 'Can’t build on water.';
+    if (s.tracks[end]) return end === i ? 'Clear the tile first.' : 'Clear the tile at the other end first.';
+  }
+  if (tunnelsOf(lvl, s).some((u) => tunnelsClash(t, u))) return 'Another tunnel is in the way.';
+  return null;
+}
+
+/** Tunnels whose masks, ends and heights are all right. */
+function tunnelsOk(lvl: Level, s: State, tunnels: Tunnel[]): boolean {
+  let ends = 0;
+  for (let i = 0; i < s.tracks.length; i++) if (isTunnel(s.tracks[i])) ends++;
+  if (ends !== tunnels.length * 2) return false;
+  return tunnels.every(
+    (t, k) =>
+      s.tracks[t.a] === tunnelMask(t.dir) &&
+      s.tracks[t.b] === tunnelMask(t.dir) &&
+      buildable(lvl, t.a) &&
+      buildable(lvl, t.b) &&
+      tunnels.every((u, n) => n === k || !tunnelsClash(t, u)),
+  );
 }
 
 /** The foundation tile i needs for its track, or F_INVALID when the track can't sit on this slope. */
@@ -264,49 +332,29 @@ export function tileFoundation(lvl: Level, H: Heights, i: number, mask: number):
   return railFoundation(tileSlope(H, lvl.w, i % lvl.w, Math.floor(i / lvl.w)).s, maskToBits(mask));
 }
 
-/** Why piece p can't be added to tile i on `layer`, or null if it can. */
-export function buildProblem(lvl: Level, s: State, layer: number, i: number, p: number): string | null {
-  const m = s.tracks[layer * lvl.w * lvl.h + i];
-  if (isRamp(m) || rampAbove(lvl, s.tracks, layer, i)) return 'A tunnel entrance is in the way.';
-  if (layer > 0) return tunnelMaskOk(m | (1 << p)) ? null : 'Tunnels can’t cross or join.';
+/** Why piece p can't be added to tile i, or null if it can. */
+export function buildProblem(lvl: Level, s: State, i: number, p: number): string | null {
+  if (isTunnel(s.tracks[i])) return 'A tunnel entrance is in the way.';
   const t = lvl.terrain[i];
   if (t === '~') return 'Can’t build on water.';
   if (t === 'H') return 'A house is in the way.';
-  if (tileFoundation(lvl, s.heights, i, m | (1 << p)) === F_INVALID) return 'Can’t build this piece on that slope.';
+  if (tileFoundation(lvl, s.heights, i, s.tracks[i] | (1 << p)) === F_INVALID) return 'Can’t build this piece on that slope.';
   return null;
-}
-
-/** Why a tunnel entrance can't go down from tile i on `layer`, or null if it can. */
-export function rampProblem(lvl: Level, s: State, layer: number, i: number): string | null {
-  if (layer >= DEPTH) return 'Can’t dig any deeper.';
-  const wh = lvl.w * lvl.h;
-  if (s.tracks[layer * wh + i] || rampAbove(lvl, s.tracks, layer, i)) return 'Clear the tile first.';
-  if (s.tracks[(layer + 1) * wh + i]) return 'There is a tunnel in the way below.';
-  if (layer > 0) return null;
-  const t = lvl.terrain[i];
-  if (t === '~') return 'Can’t dig under water from here.';
-  if (t === 'H') return 'A house is in the way.';
-  if (tileSlope(s.heights, lvl.w, i % lvl.w, Math.floor(i / lvl.w)).s) return 'Tunnel entrances need flat ground.';
-  return null;
-}
-
-/** Whether the tunnel entrance on tile i of `layer` is laid out right. */
-function rampOk(lvl: Level, tracks: Tracks, H: Heights, layer: number, i: number): boolean {
-  const wh = lvl.w * lvl.h;
-  const m = tracks[layer * wh + i];
-  if (m !== rampMask(rampUp(m)) || layer >= DEPTH || tracks[(layer + 1) * wh + i] || rampAbove(lvl, tracks, layer, i)) return false;
-  return layer > 0 || (buildable(lvl, i) && !tileSlope(H, lvl.w, i % lvl.w, Math.floor(i / lvl.w)).s);
 }
 
 /** Raise (dir 1) or lower (dir -1) the corner (cx, cy): the new state, or why it can't be done. */
 export function terraform(lvl: Level, s: State, cx: number, cy: number, dir: 1 | -1): State | string {
   const r = terraformCorner(s.heights, lvl.w, lvl.h, cx, cy, dir);
   if (typeof r === 'string') return r;
+  const tunnels = tunnelsOf(lvl, s);
   for (const i of r.tiles) {
     const t = lvl.terrain[i];
     if (t === 'H') return 'A house is in the way.';
     if (t === '~') return 'Water is in the way.';
-    if (isRamp(s.tracks[i])) return 'Take up the tunnel entrance first.';
+    if (isTunnel(s.tracks[i])) return 'Take up the tunnel first.';
+    // As OpenTTD: the land over a tunnel can't come down to the tunnel's height.
+    const z = tileSlope(r.heights, lvl.w, i % lvl.w, Math.floor(i / lvl.w)).z;
+    if (dir < 0 && tunnels.some((u) => u.z >= z && u.tiles.includes(i))) return 'Excavation would damage the tunnel.';
     const bits = maskToBits(s.tracks[i]);
     if (!bits) continue;
     const x = i % lvl.w, y = Math.floor(i / lvl.w);
@@ -321,27 +369,20 @@ export interface CostBreakdown {
   trees: number;
   foundations: number;
   terraform: number;
-  /** Tunnel pieces and entrances. */
   tunnels: number;
   total: number;
 }
 
 export function costOf(lvl: Level, s: State): CostBreakdown {
-  let track = 0, trees = 0, foundations = 0, terraform = 0, tunnels = 0;
-  const wh = lvl.w * lvl.h;
-  for (let k = 0; k < s.tracks.length; k++) {
-    const m = s.tracks[k];
+  let track = 0, trees = 0, foundations = 0, terraform = 0;
+  const all = tunnelsOf(lvl, s);
+  let tunnels = all.reduce((sum, t) => sum + t.tiles.length * TUNNEL_COST, 0);
+  if (!tunnelsOk(lvl, s, all)) tunnels = Infinity;
+  for (let i = 0; i < s.tracks.length; i++) {
+    const m = s.tracks[i];
     if (!m) continue;
-    const layer = Math.floor(k / wh), i = k % wh;
-    if (isRamp(m)) {
-      tunnels += PORTAL_COST;
-      if (!rampOk(lvl, s.tracks, s.heights, layer, i)) tunnels = Infinity;
-      if (layer === 0 && lvl.terrain[i] === 'T') trees += TREE_COST;
-      continue;
-    }
-    if (layer > 0) {
-      for (let p = 0; p < 6; p++) if (hasPiece(m, p)) tunnels += TUNNEL_COST;
-      if (!tunnelMaskOk(m) || rampAbove(lvl, s.tracks, layer, i)) tunnels = Infinity;
+    if (isTunnel(m)) {
+      if (lvl.terrain[i] === 'T') trees += TREE_COST;
       continue;
     }
     for (let p = 0; p < 6; p++) if (hasPiece(m, p)) track += PIECE_COST;
@@ -363,88 +404,72 @@ interface Step {
   y: number;
   entry: Dir;
   exit: Dir;
-  /** Layers at the entry and exit edges: they differ on a tunnel entrance. */
-  layer: number;
-  exitLayer: number;
+  /** Through a tunnel: the far entrance, which the train leaves by `exit`. */
+  tunnel?: Tunnel;
   prev: Step | null;
 }
 
-/** A train about to enter tile (x, y) on `layer` through edge `entry`, moving along `v`. */
+/** A train about to enter tile (x, y) through edge `entry`, moving along `v`. */
 interface Head {
   x: number;
   y: number;
-  layer: number;
   entry: Dir;
   v: Vec;
   step: Step | null;
 }
 
 /** A train coming onto the map through gate g. */
-const arrival = (g: Gate): Head => ({ x: g.x, y: g.y, layer: 0, entry: g.dir, v: [-DX[g.dir] * 2, -DY[g.dir] * 2], step: null });
+const arrival = (g: Gate): Head => ({ x: g.x, y: g.y, entry: g.dir, v: [-DX[g.dir] * 2, -DY[g.dir] * 2], step: null });
 
-/** A way through a tile: a piece, or a tunnel entrance from edge a on layer la to edge b on layer lb. */
-export interface Link {
-  /** (layer * w * h + tile) * 6 + piece, for the layer the piece is stored on. */
-  key: number;
-  a: Dir;
-  b: Dir;
-  la: number;
-  lb: number;
+/** The other end of a tunnel from entrance i: its tile, and the way trains come out of it. */
+export function tunnelExit(t: Tunnel, i: number): { j: number; out: Dir } {
+  return i === t.a ? { j: t.b, out: t.dir } : { j: t.a, out: opp(t.dir) };
 }
+/** The way into a tunnel at its entrance i. */
+const tunnelIn = (t: Tunnel, i: number): Dir => (i === t.a ? t.dir : opp(t.dir));
+/** Key of a tunnel in Analysis.pieceColors, as if it were a piece on its first entrance. */
+export const tunnelKey = (t: Tunnel) => t.a * 6 + straightPiece(t.dir);
 
-/** The pieces of tile i on `layer`, and with `withAbove` the tunnel entrance coming down into it from the layer above. */
-export function linksAt(lvl: Level, tracks: Tracks, layer: number, i: number, withAbove: boolean): Link[] {
-  const wh = lvl.w * lvl.h;
-  const k = layer * wh + i, m = tracks[k];
-  const out: Link[] = [];
-  if (isRamp(m)) {
-    const up = rampUp(m);
-    out.push({ key: k * 6 + rampPiece(m), a: up, b: opp(up), la: layer, lb: layer + 1 });
-  } else {
-    for (let p = 0; p < 6; p++) if (hasPiece(m, p)) out.push({ key: k * 6 + p, a: PIECES[p][0], b: PIECES[p][1], la: layer, lb: layer });
+/** Where a train entering tile i by edge `entry` can go: [exit edge, tile it leaves from, key, tunnel?]. */
+function moves(tracks: Tracks, tunnels: Map<number, Tunnel>, i: number, entry: Dir): [Dir, number, number, Tunnel?][] {
+  const mask = tracks[i];
+  if (isTunnel(mask)) {
+    const t = tunnels.get(i);
+    if (!t || entry !== opp(tunnelIn(t, i))) return [];
+    const { j, out } = tunnelExit(t, i);
+    return [[out, j, tunnelKey(t), t]];
   }
-  if (withAbove && layer > 0 && isRamp(tracks[k - wh])) {
-    const ma = tracks[k - wh], up = rampUp(ma);
-    out.push({ key: (k - wh) * 6 + rampPiece(ma), a: up, b: opp(up), la: layer - 1, lb: layer });
-  }
+  const out: [Dir, number, number][] = [];
+  for (let p = 0; p < 6; p++) if (hasPiece(mask, p) && PIECES[p].includes(entry)) out.push([otherEnd(p, entry), i, i * 6 + p]);
   return out;
-}
-
-/** Where a link that starts at edge `e` on `layer` leads: its other edge and that edge's layer. */
-function follow(link: Link, e: Dir, layer: number): [Dir, number] | null {
-  if (link.a === e && link.la === layer) return [link.b, link.lb];
-  if (link.b === e && link.lb === layer) return [link.a, link.la];
-  return null;
 }
 
 /**
  * Follow every way a train coming in through gate `gi` could run. Returns the
  * other gates it can leave by (with the last step that got there) and every
- * piece it can run over, as link keys.
+ * piece it can run over, as tile * 6 + piece (see tunnelKey for tunnels).
  */
-export function explore(lvl: Level, tracks: Tracks, gi: number) {
+export function explore(lvl: Level, tracks: Tracks, tunnels: Map<number, Tunnel>, gi: number) {
   const seen = new Set<number>();
   const reached = new Map<number, Step>();
   const used = new Set<number>();
   const queue = [arrival(lvl.gates[gi])];
   while (queue.length) {
-    const { x, y, layer, entry, v, step } = queue.shift()!;
-    for (const link of linksAt(lvl, tracks, layer, y * lvl.w + x, true)) {
-      const to = follow(link, entry, layer);
-      if (!to) continue;
-      const [exit, exitLayer] = to;
-      const nv = pieceVec(entry, exit);
+    const { x, y, entry, v, step } = queue.shift()!;
+    const i = y * lvl.w + x;
+    for (const [exit, j, key, tunnel] of moves(tracks, tunnels, i, entry)) {
+      const nv = tunnel ? outward(exit) : pieceVec(entry, exit);
       if (!turnOk(v, nv)) continue;
-      const key = link.key * 4 + exit;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      used.add(link.key);
-      const next: Step = { x, y, entry, exit, layer, exitLayer, prev: step };
-      const nx = x + DX[exit], ny = y + DY[exit];
+      if (seen.has(key * 4 + exit)) continue;
+      seen.add(key * 4 + exit);
+      used.add(key);
+      const next: Step = { x, y, entry, exit, tunnel, prev: step };
+      const jx = j % lvl.w, jy = Math.floor(j / lvl.w);
+      const nx = jx + DX[exit], ny = jy + DY[exit];
       if (inBounds(lvl, nx, ny)) {
-        queue.push({ x: nx, y: ny, layer: exitLayer, entry: opp(exit), v: nv, step: next });
-      } else if (exitLayer === 0) {
-        const gj = lvl.gateAt.get(edgeKey(lvl, x, y, exit));
+        queue.push({ x: nx, y: ny, entry: opp(exit), v: nv, step: next });
+      } else {
+        const gj = lvl.gateAt.get(edgeKey(lvl, jx, jy, exit));
         if (gj !== undefined && gj !== gi && turnOk(nv, outward(exit)) && !reached.has(gj)) reached.set(gj, next);
       }
     }
@@ -456,77 +481,72 @@ const edgeMid = (x: number, y: number, d: Dir): Point => [x + 0.5 + MID[d][0] / 
 
 /** How far trains run beyond the edge of the map, in tiles. */
 export const OUTSIDE = 2;
-/** How far a train sinks into a tunnel entrance, or rises out of one, in height steps, as seen from either layer. */
-export const RAMP_DIP = 1;
 
 /**
- * A point on a train's way: x and y in tiles, its height as seen from its own
- * layer or the one above (za) and from the one below (zb), and its layer.
- * Across a tunnel entrance the layer runs from one whole number to the next,
- * and za and zb differ, so the train can fade into the ground on one layer
- * and out of it on the other.
+ * A point on a train's way: x and y in tiles, height in height steps, the
+ * height of the tunnel it is in (or -1 in the open), and how far into the
+ * tunnel it is, in tiles from the nearer portal (up to 1).
  */
-export type PathPoint = [x: number, y: number, za: number, zb: number, layer: number];
+export type PathPoint = [x: number, y: number, z: number, tunnel: number, depth: number];
 
 /** A chain of steps as a polyline, from beyond the entry gate to beyond the exit. */
 function stepsToPath(lvl: Level, H: Heights, last: Step): PathPoint[] {
   const steps: Step[] = [];
   for (let s: Step | null = last; s; s = s.prev) steps.unshift(s);
   const first = steps[0];
-  const at = (x: number, y: number, d: Dir, layer: number, out = 0): PathPoint => {
+  const at = (x: number, y: number, d: Dir, out = 0, tunnel = -1, depth = 0): PathPoint => {
     const [fx, fy] = edgeMid(x, y, d);
-    const z = trackZ(lvl, H, layer, x, y, d);
-    return [fx + DX[d] * out, fy + DY[d] * out, z, z, layer];
+    return [fx + DX[d] * out, fy + DY[d] * out, tunnel >= 0 ? tunnel : edgeZ(lvl, H, x, y, d), tunnel, depth];
   };
-  const pts: PathPoint[] = [at(first.x, first.y, first.entry, 0, OUTSIDE), at(first.x, first.y, first.entry, 0)];
+  const pts: PathPoint[] = [at(first.x, first.y, first.entry, OUTSIDE), at(first.x, first.y, first.entry)];
+  let end: [number, number] = [first.x, first.y];
   for (const s of steps) {
-    if (s.layer !== s.exitLayer) {
-      // A tunnel entrance: both ends again, with the heights each layer sees.
-      const up = Math.min(s.layer, s.exitLayer);
-      const upEdge = s.layer === up ? s.entry : s.exit;
-      const zu = trackZ(lvl, H, up, s.x, s.y, upEdge), zl = layerZ(up + 1);
-      for (const [d, layer] of [[s.entry, s.layer], [s.exit, s.exitLayer]] as const) {
-        const [fx, fy] = edgeMid(s.x, s.y, d);
-        pts.push(layer === up ? [fx, fy, zu, zl + RAMP_DIP, layer] : [fx, fy, zu - RAMP_DIP, zl, layer]);
-      }
+    end = [s.x, s.y];
+    const t = s.tunnel;
+    if (t) {
+      // Straight and level from portal to portal, at the tunnel's height.
+      const j = tunnelExit(t, s.y * lvl.w + s.x).j;
+      const jx = j % lvl.w, jy = Math.floor(j / lvl.w);
+      const back = opp(s.exit);
+      pts.push(at(s.x, s.y, s.entry, 0, t.z, 0), at(s.x, s.y, s.exit, 0, t.z, 1), at(jx, jy, back, 0, t.z, 1), at(jx, jy, s.exit, 0, t.z, 0));
+      end = [jx, jy];
     }
-    pts.push(at(s.x, s.y, s.exit, s.exitLayer));
+    pts.push(at(end[0], end[1], s.exit));
   }
-  pts.push(at(last.x, last.y, last.exit, 0, OUTSIDE));
+  pts.push(at(end[0], end[1], last.exit, OUTSIDE));
   return pts;
 }
-
-/** A spot on a layer: x and y in tiles, height in height steps, layer. */
-export type Mark = [x: number, y: number, z: number, layer: number];
 
 /**
  * Places where a piece visibly meets the next tile but no train can pass:
  * a 90 degree kink.
  */
-export function findBreaks(lvl: Level, s: State): Mark[] {
+export function findBreaks(lvl: Level, s: State, tunnels: Map<number, Tunnel>): Point3[] {
   const { tracks } = s;
-  const breaks = new Map<string, Mark>();
-  for (let layer = 0; layer < LAYERS; layer++) {
-    for (let y = 0; y < lvl.h; y++) {
-      for (let x = 0; x < lvl.w; x++) {
-        const i = y * lvl.w + x;
-        for (const link of linksAt(lvl, tracks, layer, i, false)) {
-          for (const [e, le, o] of [[link.a, link.la, link.b], [link.b, link.lb, link.a]] as const) {
-            const v = pieceVec(o, e);
-            const nx = x + DX[e], ny = y + DY[e];
-            if (!inBounds(lvl, nx, ny)) continue;
-            const j = ny * lvl.w + nx;
-            const ent = opp(e);
-            let touching = false, ok = false;
-            for (const other of linksAt(lvl, tracks, le, j, true)) {
-              const to = follow(other, ent, le);
-              if (!to) continue;
-              touching = true;
-              if (turnOk(v, pieceVec(ent, to[0]))) ok = true;
-            }
-            if (touching && !ok) breaks.set(`${le}:${Math.min(i, j)}:${Math.max(i, j)}`, [...edgeMid(x, y, e), trackZ(lvl, s.heights, le, x, y, e), le]);
-          }
+  const breaks = new Map<string, Point3>();
+  for (let y = 0; y < lvl.h; y++) {
+    for (let x = 0; x < lvl.w; x++) {
+      const i = y * lvl.w + x;
+      const m = tracks[i];
+      // Each way out of this tile, with the heading of a train leaving by it.
+      const ends: [Dir, Vec][] = [];
+      if (isTunnel(m)) {
+        const t = tunnels.get(i);
+        if (t) ends.push([opp(tunnelIn(t, i)), outward(opp(tunnelIn(t, i)))]);
+      } else {
+        for (let p = 0; p < 6; p++) if (hasPiece(m, p)) for (const e of PIECES[p]) ends.push([e, pieceVec(otherEnd(p, e), e)]);
+      }
+      for (const [e, v] of ends) {
+        const nx = x + DX[e], ny = y + DY[e];
+        if (!inBounds(lvl, nx, ny)) continue;
+        const j = ny * lvl.w + nx;
+        const ent = opp(e);
+        let touching = false, ok = false;
+        for (const [exit, , , tunnel] of moves(tracks, tunnels, j, ent)) {
+          touching = true;
+          if (turnOk(v, tunnel ? outward(exit) : pieceVec(ent, exit))) ok = true;
         }
+        if (touching && !ok) breaks.set(`${Math.min(i, j)}:${Math.max(i, j)}`, [...edgeMid(x, y, e), edgeZ(lvl, s.heights, x, y, e)]);
       }
     }
   }
@@ -544,12 +564,14 @@ export interface RouteStatus {
 
 export interface Analysis {
   routes: RouteStatus[];
-  /** Link key ((layer * w * h + tile) * 6 + piece) -> colours whose trains can run over it. */
+  /** tile * 6 + piece (see tunnelKey for tunnels) -> colours whose trains can run over it. */
   pieceColors: Map<number, Set<string>>;
   /** Gates whose line is running. */
   running: Set<number>;
   cost: CostBreakdown;
-  breaks: Mark[];
+  breaks: Point3[];
+  /** Tunnel by entrance tile. */
+  tunnels: Map<number, Tunnel>;
   /** Every route connected and no conflicts, ignoring the budget. */
   connected: boolean;
   won: boolean;
@@ -559,8 +581,9 @@ export function analyze(lvl: Level, s: State, budget: number): Analysis {
   const pieceColors = new Map<number, Set<string>>();
   const conflict = new Set<string>();
   const paths: Record<string, PathPoint[]> = {};
+  const tunnels = tunnelPartners(lvl, s);
   lvl.gates.forEach((g, gi) => {
-    const { reached, used } = explore(lvl, s.tracks, gi);
+    const { reached, used } = explore(lvl, s.tracks, tunnels, gi);
     for (const k of used) {
       if (!pieceColors.has(k)) pieceColors.set(k, new Set());
       pieceColors.get(k)!.add(g.color);
@@ -582,7 +605,7 @@ export function analyze(lvl: Level, s: State, budget: number): Analysis {
     if (r.connected && !r.conflict) running.add(lvl.pairs[r.color].entry).add(lvl.pairs[r.color].exit);
   }
   const connected = routes.every((r) => r.connected && !r.conflict);
-  return { routes, pieceColors, running, cost, breaks: findBreaks(lvl, s), connected, won: connected && cost.total <= budget };
+  return { routes, pieceColors, running, cost, breaks: findBreaks(lvl, s, tunnels), tunnels, connected, won: connected && cost.total <= budget };
 }
 
 // ---------------------------------------------------------------------------
@@ -592,20 +615,15 @@ export function analyze(lvl: Level, s: State, budget: number): Analysis {
 
 interface SolverStep extends Step {
   p: number;
-  /** A tunnel entrance's mask, and the layer it is stored on; 0 for a plain piece. */
-  ramp: number;
-  rampLayer: number;
   prev: SolverStep | null;
 }
 type Routes = Record<string, SolverStep | null>;
 
-/** A number for edge d of tile (x, y) on `layer`, the same from both tiles that share it. */
-function edgeId(lvl: Level, x: number, y: number, d: Dir, layer: number): number {
-  const base = layer * 2 * (lvl.w + 1) * (lvl.h + 1);
-  if (d === N) return base + (y * lvl.w + x) * 2;
-  if (d === S) return base + ((y + 1) * lvl.w + x) * 2;
-  if (d === W) return base + (y * (lvl.w + 1) + x) * 2 + 1;
-  return base + (y * (lvl.w + 1) + x + 1) * 2 + 1;
+function edgeId(lvl: Level, x: number, y: number, d: Dir): number {
+  if (d === N) return (y * lvl.w + x) * 2;
+  if (d === S) return ((y + 1) * lvl.w + x) * 2;
+  if (d === W) return (y * (lvl.w + 1) + x) * 2 + 1;
+  return (y * (lvl.w + 1) + x + 1) * 2 + 1;
 }
 
 class Heap<T extends { cost: number }> {
@@ -650,69 +668,71 @@ const dirKey = (v: Vec) => (Math.sign(v[0]) + 1) * 3 + Math.sign(v[1]) + 1;
  * is the extra cost of using an edge (Infinity when it is off limits).
  * Returns undefined when there is none.
  */
+/** The tunnel an entrance on each tile would make, where there can be one. */
+const tunnelSites = new WeakMap<Level, (Tunnel | null)[]>();
+function tunnelSite(lvl: Level, i: number): Tunnel | null {
+  let sites = tunnelSites.get(lvl);
+  if (!sites) {
+    sites = lvl.terrain.map((_, k) => {
+      const t = tunnelFrom(lvl, lvl.heights, k);
+      return typeof t === 'string' || !buildable(lvl, t.a) || !buildable(lvl, t.b) ? null : t;
+    });
+    tunnelSites.set(lvl, sites);
+  }
+  return sites[i];
+}
+
 function route(lvl: Level, color: string, base: Tracks, edgeCost: (eid: number) => number): SolverStep | undefined {
   const { entry, exit } = lvl.pairs[color];
   const goal = lvl.gates[exit];
-  const wh = lvl.w * lvl.h;
   const best = new Map<number, number>();
+  const others = tunnelsOf(lvl, { tracks: base, heights: lvl.heights });
   type Node = Head & { cost: number; step: SolverStep | null; done: boolean };
   const heap = new Heap<Node>();
   heap.push({ ...arrival(lvl.gates[entry]), step: null, cost: 0, done: false });
-  /** Where a tunnel entrance may be laid on the surface. */
-  const portalGround = (i: number) => buildable(lvl, i) && !tileSlope(lvl.heights, lvl.w, i % lvl.w, Math.floor(i / lvl.w)).s;
   while (heap.size) {
     const node = heap.pop();
     if (node.done) return node.step!;
-    const { x, y, layer, entry: ent, v, cost } = node;
+    const { x, y, entry: ent, v, cost } = node;
     const i = y * lvl.w + x;
-    const key = ((layer * wh + i) * 4 + ent) * 9 + dirKey(v);
+    const key = (i * 4 + ent) * 9 + dirKey(v);
     if (best.has(key) && best.get(key)! <= cost) continue;
     best.set(key, cost);
-    const k = layer * wh + i, m = base[k];
-    const above = layer > 0 ? base[k - wh] : 0;
-    const go = (ex: Dir, lx: number, p: number, c: number, ramp: number, rampLayer: number) => {
+    if (!buildable(lvl, i)) continue;
+    // Into a tunnel here, if one can be dug: out at the other end.
+    const t = tunnelSite(lvl, i);
+    if (t && ent === opp(tunnelIn(t, i))) {
+      const { j, out } = tunnelExit(t, i);
+      const mask = tunnelMask(t.dir);
+      const free = (k: number) => !base[k] || base[k] === mask;
+      const extra = edgeCost(edgeId(lvl, j % lvl.w, Math.floor(j / lvl.w), out));
+      if (free(i) && free(j) && extra < Infinity && turnOk(v, outward(out)) && !others.some((u) => u.a !== t.a && tunnelsClash(t, u))) {
+        const trees = [i, j].filter((k) => lvl.terrain[k] === 'T' && !base[k]).length * TREE_COST;
+        const step: SolverStep = { x, y, entry: ent, exit: out, tunnel: t, p: straightPiece(t.dir), prev: node.step };
+        const c = cost + t.tiles.length * TUNNEL_COST + trees + extra;
+        const jx = j % lvl.w, jy = Math.floor(j / lvl.w), nx = jx + DX[out], ny = jy + DY[out];
+        if (inBounds(lvl, nx, ny)) heap.push({ cost: c, x: nx, y: ny, entry: opp(out), v: outward(out), step, done: false });
+        else if (jx === goal.x && jy === goal.y && out === goal.dir) heap.push({ cost: c, x: jx, y: jy, entry: ent, v: outward(out), step, done: true });
+      }
+    }
+    if (isTunnel(base[i])) continue;
+    const before = base[i] ? tileFoundation(lvl, lvl.heights, i, base[i]) : F_NONE;
+    for (let ex = 0 as Dir; ex < 4; ex++) {
+      if (ex === ent) continue;
       const nv = pieceVec(ent, ex);
-      if (!turnOk(v, nv)) return;
-      const extra = edgeCost(edgeId(lvl, x, y, ex, lx));
-      if (extra === Infinity) return;
-      const step: SolverStep = { x, y, entry: ent, exit: ex, layer, exitLayer: lx, p, ramp, rampLayer, prev: node.step };
+      if (!turnOk(v, nv)) continue;
+      const p = pieceIndex(ent, ex);
+      const f = tileFoundation(lvl, lvl.heights, i, base[i] | (1 << p));
+      if (f === F_INVALID) continue;
+      const extra = edgeCost(edgeId(lvl, x, y, ex));
+      if (extra === Infinity) continue;
+      const c = PIECE_COST + (lvl.terrain[i] === 'T' && !base[i] ? TREE_COST : 0) + (f !== F_NONE && before === F_NONE ? FOUNDATION_COST : 0) + extra;
+      const step: SolverStep = { x, y, entry: ent, exit: ex, p, prev: node.step };
       const nx = x + DX[ex], ny = y + DY[ex];
       if (inBounds(lvl, nx, ny)) {
-        heap.push({ cost: cost + c + extra, x: nx, y: ny, layer: lx, entry: opp(ex), v: nv, step, done: false });
-      } else if (lx === 0 && x === goal.x && y === goal.y && ex === goal.dir && turnOk(nv, outward(ex))) {
-        heap.push({ cost: cost + c + extra, x, y, layer: lx, entry: ent, v: nv, step, done: true });
-      }
-    };
-    // Plain pieces.
-    if ((layer > 0 || buildable(lvl, i)) && !isRamp(m) && !isRamp(above)) {
-      const before = layer === 0 && m ? tileFoundation(lvl, lvl.heights, i, m) : F_NONE;
-      for (let ex = 0 as Dir; ex < 4; ex++) {
-        if (ex === ent) continue;
-        const p = pieceIndex(ent, ex);
-        const nm = m | (1 << p);
-        let c = TUNNEL_COST;
-        if (layer === 0) {
-          const f = tileFoundation(lvl, lvl.heights, i, nm);
-          if (f === F_INVALID) continue;
-          c = PIECE_COST + (lvl.terrain[i] === 'T' && !m ? TREE_COST : 0) + (f !== F_NONE && before === F_NONE ? FOUNDATION_COST : 0);
-        } else if (!tunnelMaskOk(nm)) continue;
-        go(ex, layer, p, c, 0, 0);
-      }
-    }
-    const ex = opp(ent);
-    // Down a tunnel entrance laid on this layer, high edge first.
-    if (layer < DEPTH) {
-      const rm = rampMask(ent);
-      if ((m === 0 || m === rm) && !base[k + wh] && !isRamp(above) && (layer > 0 || portalGround(i))) {
-        go(ex, layer + 1, rampPiece(rm), PORTAL_COST + (layer === 0 && lvl.terrain[i] === 'T' && !m ? TREE_COST : 0), rm, layer);
-      }
-    }
-    // Up a tunnel entrance laid on the layer above.
-    if (layer > 0) {
-      const rm = rampMask(ex);
-      const higher = layer > 1 ? base[k - 2 * wh] : 0;
-      if (!m && (above === 0 || above === rm) && !isRamp(higher) && (layer > 1 || portalGround(i))) {
-        go(ex, layer - 1, rampPiece(rm), PORTAL_COST + (layer === 1 && lvl.terrain[i] === 'T' && !above ? TREE_COST : 0), rm, layer - 1);
+        heap.push({ cost: cost + c, x: nx, y: ny, entry: opp(ex), v: nv, step, done: false });
+      } else if (x === goal.x && y === goal.y && ex === goal.dir && turnOk(nv, outward(ex))) {
+        heap.push({ cost: cost + c, x, y, entry: ent, v: nv, step, done: true });
       }
     }
   }
@@ -720,19 +740,15 @@ function route(lvl: Level, color: string, base: Tracks, edgeCost: (eid: number) 
 }
 
 function build(lvl: Level, routes: Routes): Tracks {
-  const tracks = emptyTracks(lvl);
-  const wh = lvl.w * lvl.h;
+  const tracks = new Uint8Array(lvl.w * lvl.h);
+  // Something else on a tunnel entrance makes an invalid mask, which costs Infinity.
+  const put = (i: number, mask: number) => (tracks[i] = (isTunnel(tracks[i]) || isTunnel(mask)) && tracks[i] && tracks[i] !== mask ? 255 : tracks[i] | mask);
   for (const c in routes) {
     for (let s = routes[c]; s; s = s.prev) {
-      const i = s.y * lvl.w + s.x;
-      if (s.ramp) {
-        const k = s.rampLayer * wh + i;
-        // Two different things on one tile make an invalid mask, which costs Infinity.
-        tracks[k] = tracks[k] && tracks[k] !== s.ramp ? 255 : s.ramp;
-      } else {
-        const k = s.layer * wh + i;
-        tracks[k] = isRamp(tracks[k]) ? 255 : tracks[k] | (1 << s.p);
-      }
+      if (s.tunnel) {
+        put(s.tunnel.a, tunnelMask(s.tunnel.dir));
+        put(s.tunnel.b, tunnelMask(s.tunnel.dir));
+      } else put(s.y * lvl.w + s.x, 1 << s.p);
     }
   }
   return tracks;
@@ -749,8 +765,9 @@ function usage(lvl: Level, routes: Routes) {
   };
   for (const c in routes) {
     for (let s = routes[c]; s; s = s.prev) {
-      add(edgeId(lvl, s.x, s.y, s.entry, s.layer), c);
-      add(edgeId(lvl, s.x, s.y, s.exit, s.exitLayer), c);
+      add(edgeId(lvl, s.x, s.y, s.entry), c);
+      const j = s.tunnel ? tunnelExit(s.tunnel, s.y * lvl.w + s.x).j : s.y * lvl.w + s.x;
+      add(edgeId(lvl, j % lvl.w, Math.floor(j / lvl.w), s.exit), c);
     }
   }
   return use;

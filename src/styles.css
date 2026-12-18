@@ -569,54 +569,11 @@ button.primary {
   color: inherit;
 }
 
-.heading-icon {
-  width: 100%;
-  max-width: 48px;
-  height: 100%;
+.sprite-icon {
+  display: block;
+  image-rendering: pixelated;
+  background-repeat: no-repeat;
 }
-
-.heading-icon .tile {
-  fill: #3e5a2e;
-  stroke: #6b7783;
-  stroke-width: 0.75;
-}
-
-.heading-icon line {
-  stroke: #e8ecef;
-  stroke-width: 2.5;
-  stroke-linecap: round;
-}
-
-.headings button.active .heading-icon line {
-  stroke: var(--accent);
-}
-
-.heading-icon .portal {
-  fill: #b9b2a3;
-  stroke: #1b1f23;
-  stroke-width: 0.75;
-}
-
-.heading-icon .hole {
-  fill: #111;
-}
-
-.headings button.active .heading-icon .portal {
-  stroke: var(--accent);
-}
-
-.heading-icon .arrow {
-  fill: none;
-  stroke: #e8ecef;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.headings button.active .heading-icon .arrow {
-  stroke: var(--accent);
-}
-
 .headings .sep {
   width: 1px;
   align-self: stretch;

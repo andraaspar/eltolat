@@ -3,16 +3,16 @@ import {
   buildable,
   buildProblem,
   hasPiece,
-  isRamp,
-  rampMask,
-  rampProblem,
-  rampUp,
+  isTunnel,
   terraform,
+  tunnelFrom,
+  tunnelMask,
+  tunnelProblem,
   type Analysis,
   type Level,
   type State,
 } from './game/core.ts';
-import { drawScene, headingPiece, layout, nearestEdge, pickTile, type Heading, type Hover, type Pick, type Scene } from './draw.ts';
+import { drawScene, headingPiece, isCut, layout, pickTile, type Heading, type Hover, type Pick, type Scene } from './draw.ts';
 
 export type Tool = Heading | 'tunnel' | 'remove' | 'raise' | 'lower';
 
@@ -20,8 +20,8 @@ interface Props {
   level: Level;
   state: State;
   analysis: Analysis;
-  /** The layer on view: 0 is the surface. */
-  layer: number;
+  /** The land is cut away down to this height, showing the tunnels at it; null shows the whole surface. */
+  cut: number | null;
   tool: Tool;
   /** Show trees in full (else stumps) and houses in full (else low walls). */
   trees: boolean;
@@ -37,10 +37,6 @@ const TAP_SLOP = { mouse: 5, touch: 12 };
 const MAX_ZOOM = 4;
 /** Screen pixels per sprite pixel past which zooming in stops, on large screens. */
 const MAX_SCALE = 6;
-/** Seconds the earth takes to lift off, or settle back, when the layer on view changes. */
-const LAYER_FADE = 0.35;
-/** How far it lifts, in world pixels. */
-const LAYER_LIFT = 40;
 
 interface Pt {
   x: number;
@@ -54,32 +50,41 @@ type Gesture =
   | null;
 
 /**
- * What a tap at `hit` on `layer` does with `tool`: a piece to toggle, a
- * tunnel entrance to lay or take up, a tile to clear or a corner to move.
+ * What a tap at `hit` does with `tool`: a piece to toggle, a tunnel to dig or
+ * fill in, a tile to clear or a corner to move. Where the land is cut away,
+ * only a tunnel seen there can be filled in.
  */
-function tapAction(level: Level, state: State, layer: number, hit: Pick, tool: Tool, button: number): Hover | null {
+function tapAction(level: Level, state: State, analysis: Analysis, cut: number | null, hit: Pick, tool: Tool, button: number): Hover | null {
   if (!hit.inside) return null;
+  const { x, y } = hit;
+  const i = y * level.w + x;
+  const clearing = tool === 'remove' || tool === 'tunnel' || button === 2;
+  if (isCut(level, state.heights, cut, x, y)) {
+    const t = [...analysis.tunnels.values()].find((u) => u.z === cut && u.tiles.includes(i));
+    return t && clearing ? { kind: 'tunnel', x, y, tunnel: t, removing: true, problem: null } : null;
+  }
+  if (isTunnel(state.tracks[i])) {
+    if (clearing) return { kind: 'tunnel', x, y, tunnel: analysis.tunnels.get(i) ?? null, removing: true, problem: null };
+    if (tool !== 'raise' && tool !== 'lower') {
+      return { kind: 'piece', x, y, piece: headingPiece(tool, hit.u, hit.v), removing: false, problem: 'A tunnel entrance is in the way.' };
+    }
+  }
+  if (tool === 'tunnel') {
+    if (!buildable(level, i)) return null;
+    const t = tunnelFrom(level, state.heights, i);
+    return { kind: 'tunnel', x, y, tunnel: typeof t === 'string' ? null : t, removing: false, problem: tunnelProblem(level, state, i) };
+  }
   if (tool === 'raise' || tool === 'lower') {
-    if (layer > 0) return null;
+    if (cut !== null) return null;
     // The corner of the tile nearest the pointer; right-click does the opposite.
     const up = (tool === 'raise') !== (button === 2);
     return { kind: 'corner', cx: hit.x + (hit.u >= 0.5 ? 1 : 0), cy: hit.y + (hit.v >= 0.5 ? 1 : 0), dir: up ? 1 : -1 };
   }
-  const { x, y } = hit;
-  const i = y * level.w + x, wh = level.w * level.h;
-  if (layer === 0 && !buildable(level, i)) return null;
-  const m = state.tracks[layer * wh + i];
-  const above = layer > 0 ? state.tracks[(layer - 1) * wh + i] : 0;
-  if (tool === 'remove' || button === 2) return m || isRamp(above) ? { kind: 'tile', x, y } : null;
-  if (tool === 'tunnel') {
-    // Tap an entrance, from either layer, to take it up; else lay one going down from here, its high edge the side tapped.
-    const ramp = isRamp(m) ? m : isRamp(above) ? above : 0;
-    if (ramp) return { kind: 'ramp', x, y, up: rampUp(ramp), removing: true, problem: null };
-    return { kind: 'ramp', x, y, up: nearestEdge(hit.u, hit.v), removing: false, problem: rampProblem(level, state, layer, i) };
-  }
+  if (!buildable(level, i)) return null;
+  if (tool === 'remove' || button === 2) return state.tracks[i] ? { kind: 'tile', x: hit.x, y: hit.y } : null;
   const piece = headingPiece(tool, hit.u, hit.v);
-  const removing = !isRamp(m) && hasPiece(m, piece);
-  return { kind: 'piece', x, y, piece, removing, problem: removing ? null : buildProblem(level, state, layer, i, piece) };
+  const removing = hasPiece(state.tracks[i], piece);
+  return { kind: 'piece', x: hit.x, y: hit.y, piece, removing, problem: removing ? null : buildProblem(level, state, i, piece) };
 }
 
 /** Margins, in CSS pixels, that the floating buttons cover: the map is fitted inside them. */
@@ -109,9 +114,6 @@ export function Board(props: Props) {
   const [zoomed, setZoomed] = createSignal(false);
   /** Zoomed in or dragged away from the centre: offer the button that shows the whole map again. */
   const [moved, setMoved] = createSignal(false);
-  /** The layer last drawn, and the change of layer being animated. */
-  let shown = 0;
-  let change: { from: number; to: number; t0: number } | null = null;
   const pointers = new Map<number, Pt>();
   let gesture: Gesture = null;
 
@@ -158,20 +160,16 @@ export function Board(props: Props) {
       level: props.level,
       state: props.state,
       analysis: props.analysis,
-      layer: props.layer,
+      cut: props.cut,
       tool: props.tool,
       trees: props.trees,
       buildings: props.buildings,
     }),
     (v) => {
       const newLevel = view?.level !== v.level;
-      view = { level: v.level, state: v.state, analysis: v.analysis, layer: v.layer, trees: v.trees, buildings: v.buildings };
+      view = { level: v.level, state: v.state, analysis: v.analysis, cut: v.cut, trees: v.trees, buildings: v.buildings };
       tool = v.tool;
-      if (newLevel) {
-        resetCamera();
-        shown = v.layer;
-        change = null;
-      }
+      if (newLevel) resetCamera();
     },
   );
 
@@ -195,15 +193,13 @@ export function Board(props: Props) {
   };
   const pickAt = (p: Pt) => {
     const w = toWorld(p);
-    return pickTile(view!.level, view!.state, w.x, w.y, view!.layer);
+    return pickTile(view!.level, view!.state, w.x, w.y, view!.cut);
   };
 
   onSettled(() => {
     const ctx = canvas.getContext('2d')!;
     const start = performance.now();
     let raf = 0;
-    /** The upper of two layers, drawn over the lower one while the layer on view changes. */
-    const upper = document.createElement('canvas');
     const loop = () => {
       raf = requestAnimationFrame(loop);
       if (!view) return;
@@ -213,45 +209,14 @@ export function Board(props: Props) {
         canvas.width = w;
         canvas.height = h;
       }
-      const now = performance.now();
-      const time = (now - start) / 1000;
-      if (view.layer !== shown) {
-        change = { from: shown, to: view.layer, t0: now };
-        shown = view.layer;
-      }
-      const p = change ? (now - change.t0) / 1000 / LAYER_FADE : 1;
-      if (p >= 1) change = null;
       const F = frame();
       const k = F.fit * zoom * dpr;
-      const transform = (g: CanvasRenderingContext2D, dy = 0) => {
-        g.setTransform(1, 0, 0, 1, 0, 0);
-        g.clearRect(0, 0, w, h);
-        g.setTransform(k, 0, 0, k, F.cx * dpr - c.x * k, F.cy * dpr - c.y * k + dy * k);
-      };
-      if (change) {
-        // Going deeper the earth above lifts off and fades; going up it settles back.
-        const deeper = change.to > change.from;
-        const e = 1 - (1 - p) * (1 - p);
-        const lift = deeper ? e : 1 - e;
-        transform(ctx);
-        drawScene(ctx, { ...view, layer: Math.max(change.from, change.to), hover: null, time });
-        if (upper.width !== w || upper.height !== h) {
-          upper.width = w;
-          upper.height = h;
-        }
-        const g = upper.getContext('2d')!;
-        transform(g, -lift * LAYER_LIFT);
-        drawScene(g, { ...view, layer: Math.min(change.from, change.to), hover: null, time });
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalAlpha = 1 - lift;
-        ctx.drawImage(upper, 0, 0);
-        ctx.globalAlpha = 1;
-        return;
-      }
-      transform(ctx);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      ctx.setTransform(k, 0, 0, k, F.cx * dpr - c.x * k, F.cy * dpr - c.y * k);
       // Pick again each frame: the ground under the pointer may have moved.
-      const hover = mouse && !gesture ? tapAction(view.level, view.state, view.layer, pickAt(mouse.client), tool, mouse.button) : null;
-      drawScene(ctx, { ...view, hover, time });
+      const hover = mouse && !gesture ? tapAction(view.level, view.state, view.analysis, view.cut, pickAt(mouse.client), tool, mouse.button) : null;
+      drawScene(ctx, { ...view, hover, time: (performance.now() - start) / 1000 });
     };
     loop();
 
@@ -302,13 +267,13 @@ export function Board(props: Props) {
 
   function tap(p: Pt, button: number) {
     if (!view) return;
-    const { level, state, layer } = view;
+    const { level, state, analysis, cut } = view;
     const hit = pickAt(p);
-    if ((tool === 'raise' || tool === 'lower') && layer > 0 && hit.inside) {
+    if ((tool === 'raise' || tool === 'lower') && cut !== null && hit.inside) {
       props.onProblem('Go back up to the surface to move land.');
       return;
     }
-    const act = tapAction(level, state, layer, hit, tool, button);
+    const act = tapAction(level, state, analysis, cut, hit, tool, button);
     if (!act) return;
     if (act.kind === 'corner') {
       const r = terraform(level, state, act.cx, act.cy, act.dir);
@@ -321,15 +286,13 @@ export function Board(props: Props) {
       return;
     }
     const tracks = state.tracks.slice();
-    const wh = level.w * level.h;
-    const k = layer * wh + act.y * level.w + act.x;
-    // Taking up a tile or an entrance underground may mean the entrance that comes down from the layer above.
-    const own = tracks[k] !== 0;
-    if (act.kind === 'tile') tracks[own ? k : k - wh] = 0;
-    else if (act.kind === 'ramp') {
-      if (act.removing) tracks[isRamp(tracks[k]) ? k : k - wh] = 0;
-      else tracks[k] = rampMask(act.up);
-    } else tracks[k] ^= 1 << act.piece;
+    const i = act.y * level.w + act.x;
+    if (act.kind === 'tunnel') {
+      const t = act.tunnel;
+      if (!t) tracks[i] = 0;
+      else for (const end of [t.a, t.b]) tracks[end] = act.removing ? 0 : tunnelMask(t.dir);
+    } else if (act.kind === 'tile') tracks[i] = 0;
+    else tracks[i] ^= 1 << act.piece;
     props.onEdit({ tracks, heights: state.heights });
   }
 
@@ -382,14 +345,7 @@ export function Board(props: Props) {
     <div class="board-frame">
       <canvas
         ref={canvas}
-        class={[
-          'board',
-          {
-            removing: props.tool === 'remove',
-            terraforming: (props.tool === 'raise' || props.tool === 'lower') && props.layer === 0,
-            zoomed: zoomed(),
-          },
-        ]}
+        class={['board', { removing: props.tool === 'remove', terraforming: (props.tool === 'raise' || props.tool === 'lower') && props.cut === null, zoomed: zoomed() }]}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

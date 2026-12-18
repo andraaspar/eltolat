@@ -2,12 +2,9 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import {
   analyze,
   COLORS,
-  DEPTH,
-  emptyTracks,
   FOUNDATION_COST,
   parseLevel,
   PIECE_COST,
-  PORTAL_COST,
   randomLevel,
   solve,
   TERRAFORM_COST,
@@ -19,7 +16,7 @@ import {
 } from './game/core.ts';
 import { LEVELS } from './game/levels.ts';
 import { Board, type Tool } from './Board.tsx';
-import { HEADINGS, type Heading } from './draw.ts';
+import { HEADINGS, spriteStyle, type Heading } from './draw.ts';
 
 type GameRef = { kind: 'level'; index: number } | { kind: 'random'; seed: number };
 
@@ -55,38 +52,13 @@ const hashFor = (ref: GameRef) => (ref.kind === 'random' ? `#/random/${ref.seed}
 const newSeed = () => Math.floor(Math.random() * 1_000_000);
 const money = (n: number) => `$${n.toLocaleString('en-US')}`;
 
-// Edge midpoints of a tile diamond in the 32x20 icon: game N, E, S and W edges.
-const ICON_MID = { n: [23, 6.5], e: [23, 13.5], s: [9, 13.5], w: [9, 6.5] } as const;
-type Edge = keyof typeof ICON_MID;
-/** The rail pieces each heading can lay, as icon lines. */
-const ICON_LINES: Record<Heading, (readonly [Edge, Edge])[]> = {
-  '-': [['w', 'n'], ['s', 'e']],
-  '\\': [['w', 'e']],
-  '|': [['n', 'e'], ['w', 's']],
-  '/': [['n', 's']],
-};
-
-/** A tile with its top corner pulled up or pushed down. */
-function TerraformIcon(props: { up: boolean }) {
-  const top = props.up ? 0 : 9;
-  return (
-    <svg class="heading-icon" viewBox="0 0 32 20" aria-hidden="true">
-      <path d={`M16 ${top} L30 10 L16 17 L2 10 Z`} class="tile" />
-      <path d={props.up ? 'M16 1 L16 12 M12 5 L16 1 L20 5' : 'M16 1 L16 12 M12 8 L16 12 L20 8'} class="arrow" />
-    </svg>
-  );
+/** An OpenTTD toolbar icon (OpenGFX's double-size GUI sprites). */
+function Icon(props: { sprite: number; size?: number }) {
+  return <span class="sprite-icon" style={spriteStyle(`gui/${props.sprite}`, props.size ?? 28)} aria-hidden="true" />;
 }
 
-/** A tile with a tunnel mouth on it. */
-function TunnelIcon() {
-  return (
-    <svg class="heading-icon" viewBox="0 0 32 20" aria-hidden="true">
-      <path d="M16 3 L30 10 L16 17 L2 10 Z" class="tile" />
-      <path d="M9 15.5 V9.5 A7 6.5 0 0 1 23 9.5 V15.5 Z" class="portal" />
-      <path d="M12 15.5 V10.5 A4 4 0 0 1 20 10.5 V15.5 Z" class="hole" />
-    </svg>
-  );
-}
+/** OpenTTD's rail construction buttons for each heading. */
+const HEADING_ICON: Record<Heading, number> = { '-': 1253, '\\': 1254, '|': 1251, '/': 1252 };
 
 /** A slab of earth with an arrow going down through it, or coming up out of it. */
 function DepthIcon(props: { down: boolean }) {
@@ -98,18 +70,7 @@ function DepthIcon(props: { down: boolean }) {
   );
 }
 
-const layerName = (layer: number) => (layer === 0 ? 'Surface' : `Underground, layer ${layer} of ${DEPTH}`);
-
-function HeadingIcon(props: { heading: Heading }) {
-  return (
-    <svg class="heading-icon" viewBox="0 0 32 20" aria-hidden="true">
-      <path d="M16 3 L30 10 L16 17 L2 10 Z" class="tile" />
-      <For each={ICON_LINES[props.heading]}>
-        {(l) => <line x1={ICON_MID[l[0]][0]} y1={ICON_MID[l[0]][1]} x2={ICON_MID[l[1]][0]} y2={ICON_MID[l[1]][1]} />}
-      </For>
-    </svg>
-  );
-}
+const cutName = (cut: number | null) => (cut === null ? 'Surface' : `Land cut away down to height ${cut}`);
 
 const COLOR_NAMES: Record<string, string> = { A: 'Red', B: 'Blue', C: 'Yellow', D: 'Purple', E: 'Green' };
 const lineName = (color: string) => `${COLOR_NAMES[color] ?? color} line`;
@@ -143,13 +104,27 @@ export function App() {
   const [ref, setRef] = createSignal<GameRef>(parseHash());
   const game = createMemo(() => loadGame(ref()));
   // Both reset whenever the level changes.
-  const fresh = (lvl: Level): State => ({ tracks: emptyTracks(lvl), heights: lvl.heights.slice() });
+  const fresh = (lvl: Level): State => ({ tracks: new Uint8Array(lvl.w * lvl.h), heights: lvl.heights.slice() });
   const [state, setState] = createSignal<State>(() => fresh(game().level));
   const [history, setHistory] = createSignal<State[]>(() => (game(), []));
-  /** The layer on view: 0 is the surface, DEPTH the deepest layer of tunnels. */
-  const [layer, setLayer] = createSignal(() => (game(), 0));
-  const deeper = () => setLayer((l) => Math.min(DEPTH, l + 1));
-  const backUp = () => setLayer((l) => Math.max(0, l - 1));
+  /**
+   * How far down the land is cut away, to show the tunnels at that height:
+   * null for the whole surface. Each step deeper takes off one height step.
+   */
+  const [cutTo, setCutTo] = createSignal<number | null>(() => (game(), null));
+  const top = () => Math.max(...state().heights);
+  /** The cut in effect: none once the land no longer reaches above it. */
+  const cut = () => {
+    const c = cutTo();
+    return c !== null && c < top() ? c : null;
+  };
+  /** Every view, surface first, then one per height step down to sea level. */
+  const cuts = () => [null, ...Array.from({ length: top() }, (_, k) => top() - 1 - k)];
+  const deeper = () => setCutTo(Math.max(0, (cut() ?? top()) - 1));
+  const backUp = () => {
+    const c = cut();
+    setCutTo(c === null || c + 1 >= top() ? null : c + 1);
+  };
   const [tool, setTool] = createSignal<Tool>('-');
   const [progress, setProgress] = createSignal(loadProgress());
   const [scenery, setScenery] = createSignal(loadScenery());
@@ -276,7 +251,7 @@ export function App() {
       } else if (k === 'arrowup') {
         e.preventDefault();
         backUp();
-      } else if (k === 'p') setTool('tunnel'); else if (k >= '1' && k <= '4') setTool(HEADINGS[Number(k) - 1]);
+      } else if (k === 'u') setTool('tunnel'); else if (k >= '1' && k <= '4') setTool(HEADINGS[Number(k) - 1]);
       else if ((HEADINGS as readonly string[]).includes(e.key)) setTool(e.key as Heading);
       else if (k === 'r' || k === 'e') setTool('remove');
       else if (k === 't') toggleScenery('trees');
@@ -306,7 +281,7 @@ export function App() {
         level={game().level}
         state={state()}
         analysis={analysis()}
-        layer={layer()}
+        cut={cut()}
         tool={tool()}
         trees={scenery().trees}
         buildings={scenery().buildings}
@@ -325,7 +300,7 @@ export function App() {
           aria-label="Show trees"
           aria-pressed={scenery().trees ? 'true' : 'false'}
         >
-          🌳
+          <Icon sprite={742} size={30} />
         </button>
         <button
           class={['round', 'scenery', { off: !scenery().buildings }]}
@@ -334,7 +309,7 @@ export function App() {
           aria-label="Show houses"
           aria-pressed={scenery().buildings ? 'true' : 'false'}
         >
-          🏠
+          <Icon sprite={4077} size={30} />
         </button>
       </div>
       <div class="hud top-right">
@@ -343,24 +318,24 @@ export function App() {
         </button>
       </div>
 
-      <div class={['hud', 'depth', { under: layer() > 0 }]} role="group" aria-label="Depth">
-        <button class="round" onClick={backUp} disabled={layer() === 0} title="Back up a layer (↑)" aria-label="Back up a layer">
+      <div class="hud depth" role="group" aria-label="Depth">
+        <button class="round" onClick={backUp} disabled={cut() === null} title="Put back a layer of earth (↑)" aria-label="Back up">
           <DepthIcon down={false} />
         </button>
-        <div class="depth-meter" title={layerName(layer())} aria-live="polite" aria-label={layerName(layer())}>
-          <For each={Array.from({ length: DEPTH + 1 }, (_, d) => d)}>
-            {(d) => (
+        <div class="depth-meter" title={cutName(cut())} aria-live="polite" aria-label={cutName(cut())}>
+          <For each={cuts()}>
+            {(c) => (
               <button
-                class={{ on: layer() === d, surface: d === 0 }}
-                onClick={() => setLayer(d)}
-                title={layerName(d)}
-                aria-label={layerName(d)}
-                aria-pressed={layer() === d ? 'true' : 'false'}
+                class={{ on: cut() === c, surface: c === null }}
+                onClick={() => setCutTo(c)}
+                title={cutName(c)}
+                aria-label={cutName(c)}
+                aria-pressed={cut() === c ? 'true' : 'false'}
               />
             )}
           </For>
         </div>
-        <button class="round" onClick={deeper} disabled={layer() === DEPTH} title="Go deeper (↓)" aria-label="Go deeper">
+        <button class="round" onClick={deeper} disabled={cut() === 0 || top() === 0} title="Take off a layer of earth (↓)" aria-label="Go deeper">
           <DepthIcon down />
         </button>
       </div>
@@ -375,18 +350,18 @@ export function App() {
               aria-label={`Lay ${h} track`}
               aria-pressed={tool() === h ? 'true' : 'false'}
             >
-              <HeadingIcon heading={h} />
+              <Icon sprite={HEADING_ICON[h]} />
             </button>
           )}
         </For>
         <button
           class={{ active: tool() === 'tunnel' }}
           onClick={() => setTool('tunnel')}
-          title="Tunnel entrance: tap the side of a tile the track comes in from (P)"
-          aria-label="Tunnel entrance"
+          title="Dig a tunnel: tap a slope that runs straight up into a hill (U)"
+          aria-label="Dig a tunnel"
           aria-pressed={tool() === 'tunnel' ? 'true' : 'false'}
         >
-          <TunnelIcon />
+          <Icon sprite={2430} />
         </button>
         <button
           class={['remove', { active: tool() === 'remove' }]}
@@ -395,28 +370,28 @@ export function App() {
           aria-label="Clear a tile"
           aria-pressed={tool() === 'remove' ? 'true' : 'false'}
         >
-          🧹
+          <Icon sprite={703} />
         </button>
         <span class="sep" aria-hidden="true" />
         <button
           class={{ active: tool() === 'raise' }}
-          disabled={layer() > 0}
+          disabled={cut() !== null}
           onClick={() => setTool('raise')}
           title="Raise land at a corner (5)"
           aria-label="Raise land"
           aria-pressed={tool() === 'raise' ? 'true' : 'false'}
         >
-          <TerraformIcon up />
+          <Icon sprite={694} />
         </button>
         <button
           class={{ active: tool() === 'lower' }}
-          disabled={layer() > 0}
+          disabled={cut() !== null}
           onClick={() => setTool('lower')}
           title="Lower land at a corner (6)"
           aria-label="Lower land"
           aria-pressed={tool() === 'lower' ? 'true' : 'false'}
         >
-          <TerraformIcon up={false} />
+          <Icon sprite={695} />
         </button>
       </div>
 
@@ -550,7 +525,7 @@ export function App() {
             </li>
             <li>
               Pick a direction from the buttons, then <b>tap</b> a tile to lay track. Tap the same piece again to take it up. For <b>|</b> and{' '}
-              <b>-</b>, tap the half of the tile the piece should go on. 🧹 clears a whole tile.
+              <b>-</b>, tap the half of the tile the piece should go on. The dynamite clears a whole tile.
             </li>
             <li>
               The land follows OpenTTD's rules. Track climbs a slope straight up it; across a slope it sits on a foundation, and some pieces can't
@@ -561,22 +536,25 @@ export function App() {
               water can't move, and track only stays if it doesn't have to move.
             </li>
             <li>
-              Tunnels run under the land, through layers of earth. Lay a tunnel entrance on flat ground, tapping the side of the tile the track
-              comes in from; it slopes down to the layer below. The arrow buttons on the right (or the ↓ and ↑ keys) lift the earth off to show
-              each layer of tunnels, and put it back. Tunnels go under water and houses, but they can't cross or join: to pass under another tunnel, go a layer
-              deeper. Come back up with another entrance, laid from the layer above.
+              Tunnels work as in OpenTTD. With the tunnel tool, tap a slope that runs straight up into a hill: the tunnel goes straight in,
+              level, and comes out at the first tile at the same height, which must slope the other way. It passes under anything. Tunnels at
+              the same height can't cross; at different heights they can.
+            </li>
+            <li>
+              The arrow buttons on the right (or the ↓ and ↑ keys) take the land off a height step at a time to show the tunnels at that height,
+              and put it back.
             </li>
             <li>Pinch or scroll to zoom the map; drag to move it.</li>
             <li>
-              🌳 and 🏠 (keys <b>T</b> and <b>B</b>) cut trees down to stumps and houses down to low walls, to see the track behind them. Tap
+              The tree and house buttons (keys <b>T</b> and <b>B</b>) cut trees down to stumps and houses down to low walls, to see the track behind them. Tap
               again to bring them back.
             </li>
             <li>Trains cannot turn more than 45° from one piece to the next. A red ✕ marks a joint no train can pass.</li>
             <li>Lines of different colours must never join. Straights can cross, and two diagonals can share opposite corners of a tile.</li>
             <li>
               Each piece costs {money(PIECE_COST)}; building in woods costs {money(TREE_COST)} extra per tile, a foundation {money(FOUNDATION_COST)}{' '}
-              per tile, and moving a corner of land {money(TERRAFORM_COST)} a step. A tunnel piece costs {money(TUNNEL_COST)} and an entrance{' '}
-              {money(PORTAL_COST)}. Stay within budget.
+              per tile, moving a corner of land {money(TERRAFORM_COST)} a step, and a tunnel {money(TUNNEL_COST)} for every tile of it, both
+              entrances included. Stay within budget.
             </li>
           </ul>
         </details>
