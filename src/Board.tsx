@@ -76,6 +76,8 @@ export function Board(props: Props) {
   let c: Pt = { x: 0, y: 0 };
   let insets: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
   const [zoomed, setZoomed] = createSignal(false);
+  /** Zoomed in or dragged away from the centre: offer the button that shows the whole map again. */
+  const [moved, setMoved] = createSignal(false);
   const pointers = new Map<number, Pt>();
   let gesture: Gesture = null;
 
@@ -102,16 +104,15 @@ export function Board(props: Props) {
 
   function setCamera(z: number, center: Pt) {
     const L = world();
-    const F = frame();
     zoom = clampZoom(z);
-    const k = F.fit * zoom;
-    // Half the free area, in world pixels; a map smaller than it stays centred.
-    const hw = F.w / 2 / k, hh = F.h / 2 / k;
+    // Any point of the map can be dragged to the centre of the free area, at any zoom,
+    // so the edges and corners can be brought out from under the buttons.
     c = {
-      x: hw >= L.width / 2 ? L.width / 2 : Math.min(L.width - hw, Math.max(hw, center.x)),
-      y: hh >= L.height / 2 ? L.height / 2 : Math.min(L.height - hh, Math.max(hh, center.y)),
+      x: Math.min(L.width, Math.max(0, center.x)),
+      y: Math.min(L.height, Math.max(0, center.y)),
     };
     setZoomed(zoom > 1.001);
+    setMoved(zoom > 1.001 || Math.hypot(c.x - L.width / 2, c.y - L.height / 2) > 1);
   }
   const resetCamera = () => {
     const L = world();
@@ -301,7 +302,7 @@ export function Board(props: Props) {
         }}
         onContextMenu={(e) => e.preventDefault()}
       />
-      <Show when={zoomed()}>
+      <Show when={moved()}>
         <button class="fit" onClick={resetCamera} title="Show the whole map" aria-label="Show the whole map">
           ⤢
         </button>
