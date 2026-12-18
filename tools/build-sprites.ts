@@ -9,7 +9,9 @@
 // and offsets below are copied from those files (templates expanded).
 //
 // The signals come from OpenTTD's own base graphics (media/baseset/openttd/
-// signals.png and signals.nfo), which OpenGFX doesn't have.
+// signals.png and signals.nfo), which OpenGFX doesn't have. Which bridge
+// sprites make up each type of rail bridge, and their recolouring, comes from
+// OpenTTD's source (src/table/bridge_land.h, sprites.h and english.txt).
 //
 // OpenGFX and OpenTTD are GPL-2.0; the generated atlas is too. See
 // src/assets/opengfx/README.md.
@@ -215,6 +217,22 @@ const SIGNALS = 'media/baseset/openttd/signals.png';
 const SIGNAL_X = [418, 434, 450, 466, 482, 498, 514, 530, 546, 562, 578, 594, 610, 626, 642, 658];
 const SIGNAL_DEFS: Def[] = SIGNAL_X.map((x): Def => [0, SIGNALS, x, 88, 6, 19, -2, -17]);
 
+// Bridges. OpenTTD's src/table/bridge_land.h says which base sprites, in
+// which colours, make up each of its 13 bridge types; the sprites themselves
+// are OpenGFX's (sprites/base/base-2437-bridges.pnml). Only the rail entries
+// are kept: for each middle piece (north, south, inner north, inner south,
+// middle odd, middle even) the floor, the front and the pillar along OpenTTD's
+// X and Y axes, and the 8 heads. They go to bridges.json, keyed like the atlas.
+const BRIDGE_PNML = 'sprites/base/base-2437-bridges.pnml';
+// OpenTTD's structure recolours (sprites 795..801 in OpenGFX's
+// base-0775-recolor.pnml), by the name used in the atlas.
+const STRUCT_PALETTES: Record<string, string> = {
+  PALETTE_TO_STRUCT_BROWN: 'brown',
+  PALETTE_TO_STRUCT_RED: 'red',
+  PALETTE_TO_STRUCT_CONCRETE: 'concrete',
+  PALETTE_TO_STRUCT_YELLOW: 'yellow',
+};
+
 // Water: palette 0xD9..0xDD, cycled for a gentle shimmer.
 const WATER: Def = [4061, 'sprites/png/terrain/waterfeatures/seashore_temperate.gimp.png', 1, 1, 64, 31, -31, 0];
 const WATER_RAMP = [0xd9, 0xda, 0xdb, 0xdc, 0xdd];
@@ -278,6 +296,99 @@ for (let f = 0; f < WATER_RAMP.length; f++) {
   const remap = new Map(WATER_RAMP.map((from, k) => [from, WATER_RAMP[(k + f) % WATER_RAMP.length]]));
   sprites.push(cut(WATER, `${WATER[0]}/${f}`, remap));
 }
+const bridges = readBridges();
+for (const [name, def, remap] of bridges.sprites) sprites.push(cut(def, name, remap));
+
+/** OpenGFX's simple sprite definitions in a pnml file: number -> definition. */
+function readPnml(file: string): Map<number, Def> {
+  const out = new Map<number, Def>();
+  const re = /base_graphics\s+\w+\((\d+),\s*"([^"]+)"\)\s*\{\s*\[([^\]]+)\]/g;
+  for (const m of readFileSync(join(src, file), 'utf8').matchAll(re)) {
+    const [x, y, w, h, ox, oy] = m[3].split(',').map((v) => Number(v.trim()));
+    out.set(Number(m[1]), [Number(m[1]), m[2], x, y, w, h, ox, oy]);
+  }
+  return out;
+}
+
+/** OpenGFX's recolour sprites from base_graphics spr<n>: palette index -> index, one map each. */
+function readRecolours(file: string, first: number): Map<number, number>[] {
+  const text = readFileSync(join(src, file), 'utf8');
+  const block = text.slice(text.indexOf(`base_graphics spr${first}(`));
+  const end = block.indexOf('\n}');
+  const out: Map<number, number>[] = [];
+  for (const m of block.slice(0, end).matchAll(/recolour_sprite\s*\{([^}]*)\}/g)) {
+    const map = new Map<number, number>();
+    for (const line of m[1].split(';')) {
+      const r = line.trim().match(/^(0x[0-9A-F]+)(?:\.\.(0x[0-9A-F]+))?:\s*(0x[0-9A-F]+)(?:\.\.(0x[0-9A-F]+))?$/i);
+      if (!r) continue;
+      const a = Number(r[1]), b = r[2] ? Number(r[2]) : a, to = Number(r[3]);
+      for (let k = a; k <= b; k++) map.set(k, r[4] ? to + (k - a) : to);
+    }
+    out.push(map);
+  }
+  return out;
+}
+
+/**
+ * Reads OpenTTD's bridge sprite tables and writes bridges.json. Returns the
+ * sprites to cut, by atlas name: the sprite number, then /palette if recoloured.
+ */
+function readBridges() {
+  const ottd = (f: string) => readFileSync(join(openttd, f), 'utf8');
+  const ids = new Map<string, number>();
+  for (const m of ottd('src/table/sprites.h').matchAll(/static const (?:SpriteID|PaletteID)\s+(\w+)\s*=\s*(0x[0-9A-Fa-f]+|\d+)\s*;/g)) ids.set(m[1], Number(m[2]));
+  const value = (v: string) => (/^(0x[0-9A-Fa-f]+|\d+)$/.test(v) ? Number(v) : ids.get(v) ?? fail(`unknown sprite ${v}`));
+  const land = ottd('src/table/bridge_land.h');
+  // _bridge_sprite_table_<name>[] = { {sprite, palette}, ... }
+  const tables = new Map<string, [number, string][]>();
+  for (const m of land.matchAll(/static const PalSpriteID (_bridge_sprite_table_\w+)\[\] = \{([^;]*)\};/g)) {
+    tables.set(m[1], [...m[2].matchAll(/\{\s*(\w+)\s*,\s*(\w+)\s*\}/g)].map((e) => [value(e[1]), e[2]]));
+  }
+  // _bridge_sprite_table_<type>[] = { the 7 tables }, and the list of types.
+  const lists = new Map<string, string[]>();
+  for (const m of land.matchAll(/static const std::span<const PalSpriteID> (\w+)\[\] = \{([^}]*)\};/g)) lists.set(m[1], m[2].match(/\w+/g)!);
+  const types = land.match(/_bridge_sprite_table\[MAX_BRIDGES\] = \{([^}]*)\}/)![1].match(/\w+/g)!;
+  const strings = new Map([...ottd('src/lang/english.txt').matchAll(/^(STR_\w+)\s*:(.*)$/gm)].map((m) => [m[1], m[2].trim()]));
+  const specs = [...land.matchAll(/\{(?:CalendarTime::MIN_YEAR|TimerGameCalendar::Year\{\d+\}),\s*(\d+),\s*(UINT16_MAX|\d+),\s*(\d+),\s*(\d+),\s*(0x[0-9A-F]+),\s*(\w+),\s*(STR_\w+)/g)];
+  if (specs.length !== types.length) fail(`found ${specs.length} bridge specs for ${types.length} sprite tables`);
+
+  const pnml = readPnml(BRIDGE_PNML);
+  const recolours = readRecolours('sprites/base/base-0775-recolor.pnml', 795);
+  const order = ['BLUE', 'BROWN', 'WHITE', 'RED', 'GREEN', 'CONCRETE', 'YELLOW'];
+  const wanted = new Map<string, [Def, Map<number, number>]>();
+  const use = ([sprite, pal]: [number, string]): string | null => {
+    if (!sprite) return null;
+    const def = pnml.get(sprite) ?? fail(`no OpenGFX sprite ${sprite}`);
+    if (pal === 'PAL_NONE') {
+      wanted.set(String(sprite), [def, new Map()]);
+      return String(sprite);
+    }
+    const name = `${sprite}/${STRUCT_PALETTES[pal] ?? fail(`unexpected palette ${pal}`)}`;
+    wanted.set(name, [def, recolours[order.indexOf(pal.replace('PALETTE_TO_STRUCT_', ''))]]);
+    return name;
+  };
+  const out = types.map((type, n) => {
+    const pieces = lists.get(type)!.map((t) => tables.get(t)!);
+    const [, min, max, price, speed, gui, guiPal, name] = specs[n];
+    return {
+      name: strings.get(name) ?? name,
+      min: Number(min),
+      max: max === 'UINT16_MAX' ? 65535 : Number(max),
+      price: Number(price),
+      speed: Number(speed),
+      gui: use([Number(gui), guiPal]),
+      // Rail entries only: 0..2 along X, 4..6 along Y.
+      pieces: pieces.slice(0, 6).map((t) => [t.slice(0, 3).map(use), t.slice(4, 7).map(use)]),
+      heads: pieces[6].slice(0, 8).map(use),
+    };
+  });
+  writeFileSync(join(OUT, 'bridges.json'), `[\n${out.map((b) => JSON.stringify(b)).join(',\n')}\n]\n`);
+  return { sprites: [...wanted].map(([name, [def, remap]]) => [name, def, remap] as const) };
+}
+
+function fail(message: string): never {
+  throw new Error(message);
+}
 
 // Shelf-pack into a fixed-width atlas, tallest first, with 1px gaps.
 const ATLAS_W = 512;
@@ -324,7 +435,8 @@ writeFileSync(
 
 \`sprites.png\` holds sprites cut from [OpenGFX](https://github.com/OpenTTD/OpenGFX),
 the free base graphics set for OpenTTD, by \`tools/build-sprites.ts\`. Some are
-recoloured (train company colours, water shimmer); nothing else is
+recoloured (train company colours, water shimmer, and bridges with OpenGFX's
+own recolour sprites, as OpenTTD recolours them); nothing else is
 changed. \`sprites.json\` gives each sprite's rectangle in the atlas and its
 offset, keyed by its OpenGFX sprite number; foundations from OpenGFX's extra
 set, which have no base sprite number, are named in \`tools/build-sprites.ts\`.
@@ -346,6 +458,15 @@ base graphics, \`media/baseset/openttd/signals.png\`, with the offsets from
 Blunck". OpenTTD is free software under the GNU General Public License version 2.
 
 Source: https://github.com/OpenTTD/OpenTTD, commit ${commitOf(openttd)}.
+
+## Bridges
+
+The bridge sprites are OpenGFX's. \`bridges.json\` says which of them make up
+each type of rail bridge (its heads, and the floor, front and pillars of each
+piece of its middle), with its recolouring, as OpenTTD's
+\`src/table/bridge_land.h\` lays them out, and gives each type's name,
+lengths, price and speed from OpenTTD's \`_orig_bridge\` table and English
+strings.
 
 ${credits.replace(/^## 6.0 Credits/, '## OpenGFX credits')}`,
 );

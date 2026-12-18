@@ -1,9 +1,12 @@
 import { createEffect, createSignal, onSettled, Show } from 'solid-js';
 import {
+  bridgeShape,
   buildable,
   buildProblem,
   hasPiece,
+  isBridge,
   isTunnel,
+  newBridgeProblem,
   terraform,
   tunnelFrom,
   tunnelMask,
@@ -16,7 +19,7 @@ import { drawScene, headingPiece, isCut, layout, pickTile, type Heading, type Ho
 import { FitIcon } from './Icons.tsx';
 import { Traffic } from './game/traffic.ts';
 
-export type Tool = Heading | 'tunnel' | 'remove' | 'raise' | 'lower';
+export type Tool = Heading | 'tunnel' | 'bridge' | 'remove' | 'raise' | 'lower';
 
 interface Props {
   level: Level;
@@ -30,6 +33,11 @@ interface Props {
   buildings: boolean;
   /** Show which line uses each piece of track with a dashed line in its colour. */
   dashes: boolean;
+  /** With the bridge tool: the head tapped first, waiting for the other one. */
+  bridgeStart: number | null;
+  onBridgeStart: (i: number | null) => void;
+  /** Both heads of a bridge that can be built are picked: time to choose its type. */
+  onBridge: (a: number, b: number) => void;
   /** A tap changed the track or the ground. */
   onEdit: (state: State) => void;
   /** A tap asked for something the rules don't allow. */
@@ -55,10 +63,20 @@ type Gesture =
 
 /**
  * What a tap at `hit` does with `tool`: a piece to toggle, a tunnel to dig or
- * fill in, a tile to clear or a corner to move. Where the land is cut away,
- * only a tunnel seen there can be filled in.
+ * fill in, a bridge head to pick, a bridge to build or pull down, a tile to
+ * clear or a corner to move. Where the land is cut away, only a tunnel seen
+ * there can be filled in.
  */
-function tapAction(level: Level, state: State, analysis: Analysis, cut: number | null, hit: Pick, tool: Tool, button: number): Hover | null {
+function tapAction(
+  level: Level,
+  state: State,
+  analysis: Analysis,
+  cut: number | null,
+  hit: Pick,
+  tool: Tool,
+  button: number,
+  bridgeStart: number | null,
+): Hover | null {
   if (!hit.inside) return null;
   const { x, y } = hit;
   const i = y * level.w + x;
@@ -66,6 +84,16 @@ function tapAction(level: Level, state: State, analysis: Analysis, cut: number |
   if (isCut(level, state.heights, cut, x, y)) {
     const t = [...analysis.tunnels.values()].find((u) => u.z === cut && u.tiles.includes(i));
     return t && clearing ? { kind: 'tunnel', x, y, tunnel: t, removing: true, problem: null } : null;
+  }
+  // A bridge head: the bridge tool, the dynamite and right-click pull the whole bridge down.
+  if (isBridge(state.tracks[i]) && (tool === 'remove' || button === 2 || (tool === 'bridge' && bridgeStart === null))) {
+    return { kind: 'bridge', x, y, start: null, bridge: analysis.bridgeAt.get(i) ?? null, removing: true, problem: null };
+  }
+  if (tool === 'bridge') {
+    if (bridgeStart === null || bridgeStart === i) return { kind: 'bridge', x, y, start: bridgeStart, bridge: null, removing: false, problem: null };
+    const b = bridgeShape(level, state.heights, bridgeStart, i);
+    const problem = typeof b === 'string' ? b : newBridgeProblem(level, state, bridgeStart, i);
+    return { kind: 'bridge', x, y, start: bridgeStart, bridge: typeof b === 'string' ? null : b, removing: false, problem };
   }
   if (isTunnel(state.tracks[i])) {
     if (clearing) return { kind: 'tunnel', x, y, tunnel: analysis.tunnels.get(i) ?? null, removing: true, problem: null };
@@ -112,6 +140,7 @@ export function Board(props: Props) {
   /** The trains and signals, run on from frame to frame. */
   const traffic = new Traffic();
   let tool: Tool = '-';
+  let bridgeStart: number | null = null;
   let mouse: { client: Pt; button: number } | null = null;
   /** Camera: zoom 1 fits the whole map; c is the world point at the centre of the free area. */
   let zoom = 1;
@@ -168,6 +197,7 @@ export function Board(props: Props) {
       analysis: props.analysis,
       cut: props.cut,
       tool: props.tool,
+      bridgeStart: props.bridgeStart,
       trees: props.trees,
       buildings: props.buildings,
       dashes: props.dashes,
@@ -177,6 +207,7 @@ export function Board(props: Props) {
       if (newLevel || view?.analysis !== v.analysis) traffic.sync(v.level, v.analysis);
       view = { level: v.level, state: v.state, analysis: v.analysis, cut: v.cut, trees: v.trees, buildings: v.buildings, dashes: v.dashes };
       tool = v.tool;
+      bridgeStart = v.bridgeStart;
       if (newLevel) resetCamera();
     },
   );
@@ -228,7 +259,7 @@ export function Board(props: Props) {
       ctx.clearRect(0, 0, w, h);
       ctx.setTransform(k, 0, 0, k, F.cx * dpr - c.x * k, F.cy * dpr - c.y * k);
       // Pick again each frame: the ground under the pointer may have moved.
-      const hover = mouse && !gesture ? tapAction(view.level, view.state, view.analysis, view.cut, pickAt(mouse.client), tool, mouse.button) : null;
+      const hover = mouse && !gesture ? tapAction(view.level, view.state, view.analysis, view.cut, pickAt(mouse.client), tool, mouse.button, bridgeStart) : null;
       drawScene(ctx, { ...view, hover, time: (now - start) / 1000, trains: traffic.trainViews, signals: traffic.signals });
     };
     loop();
@@ -286,8 +317,27 @@ export function Board(props: Props) {
       props.onProblem('Go back up to the surface to move land.');
       return;
     }
-    const act = tapAction(level, state, analysis, cut, hit, tool, button);
+    // Right-click with a bridge head picked lets go of it.
+    if (tool === 'bridge' && button === 2 && bridgeStart !== null) {
+      props.onBridgeStart(null);
+      return;
+    }
+    const act = tapAction(level, state, analysis, cut, hit, tool, button, bridgeStart);
     if (!act) return;
+    if (act.kind === 'bridge') {
+      const i = act.y * level.w + act.x;
+      if (act.removing) {
+        const b = act.bridge;
+        const tracks = state.tracks.slice();
+        tracks[i] = 0;
+        if (b) for (const end of [b.a, b.b]) tracks[end] = 0;
+        props.onEdit({ tracks, heights: state.heights, bridges: b ? state.bridges.filter((d) => d.a !== b.a || d.b !== b.b) : state.bridges });
+      } else if (act.start === null) props.onBridgeStart(i);
+      else if (act.start === i) props.onBridgeStart(null);
+      else if (act.problem) props.onProblem(act.problem);
+      else props.onBridge(act.start, i);
+      return;
+    }
     if (act.kind === 'corner') {
       const r = terraform(level, state, act.cx, act.cy, act.dir);
       if (typeof r === 'string') props.onProblem(r);
@@ -306,7 +356,7 @@ export function Board(props: Props) {
       else for (const end of [t.a, t.b]) tracks[end] = act.removing ? 0 : tunnelMask(t.dir);
     } else if (act.kind === 'tile') tracks[i] = 0;
     else tracks[i] ^= 1 << act.piece;
-    props.onEdit({ tracks, heights: state.heights });
+    props.onEdit({ tracks, heights: state.heights, bridges: state.bridges });
   }
 
   const onPointerDown = (e: PointerEvent) => {

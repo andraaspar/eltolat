@@ -1,7 +1,11 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import {
   analyze,
+  BRIDGE_TYPES,
+  bridgeMask,
+  bridgeShape,
   COLORS,
+  costOf,
   FOUNDATION_COST,
   parseLevel,
   PIECE_COST,
@@ -16,8 +20,9 @@ import {
 } from './game/core.ts';
 import { LEVELS } from './game/levels.ts';
 import { Board, type Tool } from './Board.tsx';
-import { HEADINGS, type Heading } from './draw.ts';
+import { BRIDGE_SPRITES, HEADINGS, spriteStyle, type Heading } from './draw.ts';
 import {
+  BridgeIcon,
   CloseIcon,
   DashesIcon,
   DepthIcon,
@@ -102,7 +107,7 @@ export function App() {
   const [ref, setRef] = createSignal<GameRef>(parseHash());
   const game = createMemo(() => loadGame(ref()));
   // Both reset whenever the level changes.
-  const fresh = (lvl: Level): State => ({ tracks: new Uint8Array(lvl.w * lvl.h), heights: lvl.heights.slice() });
+  const fresh = (lvl: Level): State => ({ tracks: new Uint8Array(lvl.w * lvl.h), heights: lvl.heights.slice(), bridges: [] });
   const [state, setState] = createSignal<State>(() => fresh(game().level));
   const [history, setHistory] = createSignal<State[]>(() => (game(), []));
   /**
@@ -124,6 +129,9 @@ export function App() {
     setCutTo(c === null || c + 1 >= top() ? null : c + 1);
   };
   const [tool, setTool] = createSignal<Tool>('-');
+  /** The bridge head tapped first, and then both heads while the bridge's type is picked. Let go of when the tool or the level changes. */
+  const [bridgeStart, setBridgeStart] = createSignal<number | null>(() => (tool(), game(), null));
+  const [bridgePick, setBridgePick] = createSignal<{ a: number; b: number } | null>(() => (tool(), game(), null));
   const [progress, setProgress] = createSignal(loadProgress());
   const [scenery, setScenery] = createSignal(loadScenery());
   const toggleScenery = (key: keyof Scenery) =>
@@ -179,10 +187,38 @@ export function App() {
     if (!s.tracks.some((m) => m) && s.heights.every((v, i) => v === lvl.heights[i])) return;
     edit(fresh(lvl));
   };
+  /**
+   * OpenTTD's Select Rail Bridge window: every type that can span the gap,
+   * fastest first, with what building it would cost here.
+   */
+  const bridgeChoices = () => {
+    const pick = bridgePick();
+    if (!pick) return [];
+    const lvl = game().level, s = state();
+    const before = costOf(lvl, s).total;
+    return BRIDGE_TYPES.flatMap((spec, type) => {
+      const b = bridgeShape(lvl, s.heights, pick.a, pick.b, type);
+      if (typeof b === 'string') return [];
+      const tracks = s.tracks.slice();
+      tracks[b.a] = tracks[b.b] = bridgeMask(b.dir);
+      const after: State = { tracks, heights: s.heights, bridges: [...s.bridges, { a: b.a, b: b.b, type }] };
+      return [{ type, spec, after, cost: costOf(lvl, after).total - before }];
+    }).sort((x, y) => y.spec.speed - x.spec.speed);
+  };
+  const buildBridge = (after: State) => {
+    edit(after);
+    setBridgePick(null);
+    setBridgeStart(null);
+  };
+  const cancelBridge = () => {
+    setBridgePick(null);
+    setBridgeStart(null);
+  };
+
   const showSolution = () => {
     const s = game().solution;
     if (!s) return;
-    edit({ tracks: s.tracks.slice(), heights: game().level.heights.slice() });
+    edit({ tracks: s.tracks.slice(), heights: game().level.heights.slice(), bridges: s.bridges.slice() });
   };
 
   // Record solved levels (best cost) in localStorage.
@@ -237,6 +273,7 @@ export function App() {
       if (e.target instanceof HTMLSelectElement) return;
       if (e.key === 'Escape') {
         setMenuOpen(false);
+        cancelBridge();
         return;
       }
       const k = e.key.toLowerCase();
@@ -249,7 +286,9 @@ export function App() {
       } else if (k === 'arrowup') {
         e.preventDefault();
         backUp();
-      } else if (k === 'u') setTool('tunnel'); else if (k >= '1' && k <= '4') setTool(HEADINGS[Number(k) - 1]);
+      } else if (k === 'u') setTool('tunnel');
+      else if (k === 'h') setTool('bridge');
+      else if (k >= '1' && k <= '4') setTool(HEADINGS[Number(k) - 1]);
       else if ((HEADINGS as readonly string[]).includes(e.key)) setTool(e.key as Heading);
       else if (k === 'r' || k === 'e') setTool('remove');
       else if (k === 't') toggleScenery('trees');
@@ -282,6 +321,9 @@ export function App() {
         analysis={analysis()}
         cut={cut()}
         tool={tool()}
+        bridgeStart={bridgeStart()}
+        onBridgeStart={setBridgeStart}
+        onBridge={(a, b) => setBridgePick({ a, b })}
         trees={scenery().trees}
         buildings={scenery().buildings}
         dashes={scenery().dashes}
@@ -373,6 +415,15 @@ export function App() {
           <TunnelIcon />
         </button>
         <button
+          class={{ active: tool() === 'bridge' }}
+          onClick={() => setTool('bridge')}
+          title="Build a bridge: tap the tiles for its two ends (H)"
+          aria-label="Build a bridge"
+          aria-pressed={tool() === 'bridge' ? 'true' : 'false'}
+        >
+          <BridgeIcon />
+        </button>
+        <button
           class={['remove', { active: tool() === 'remove' }]}
           onClick={() => setTool('remove')}
           title="Clear a tile (R, or right-click)"
@@ -416,6 +467,32 @@ export function App() {
           )}
         </For>
       </div>
+
+      <Show when={bridgePick()}>
+        <div class="popup-layer">
+          <div class="popup bridges" role="dialog" aria-label="Select rail bridge">
+            <button class="close" onClick={cancelBridge} aria-label="Close">
+              <CloseIcon />
+            </button>
+            <strong>Select rail bridge</strong>
+            <ul>
+              <For each={bridgeChoices()}>
+                {(c) => (
+                  <li>
+                    <button onClick={() => buildBridge(c.after)}>
+                      <span class="bridge-picture" style={spriteStyle(BRIDGE_SPRITES[c.type].gui, 64)} />
+                      <span class="bridge-name">{c.spec.name}</span>
+                      <span class="bridge-info">
+                        {c.spec.speed} km/h · {money(c.cost)}
+                      </span>
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </div>
+        </div>
+      </Show>
 
       <Show when={showWin()}>
         <div class="popup-layer">
@@ -498,6 +575,7 @@ export function App() {
               Track {money(analysis().cost.track + analysis().cost.trees)} · foundations {money(analysis().cost.foundations)} · land{' '}
               {money(analysis().cost.terraform)}
               <Show when={analysis().cost.tunnels}> · tunnels {money(analysis().cost.tunnels)}</Show>
+              <Show when={analysis().cost.bridges}> · bridges {money(analysis().cost.bridges)}</Show>
             </div>
           </div>
         </section>
@@ -550,6 +628,13 @@ export function App() {
               the same height can't cross; at different heights they can.
             </li>
             <li>
+              Bridges work as in OpenTTD too. With the bridge tool (<b>H</b>), tap the tiles for both ends, in one row or column, then pick a
+              bridge from the list: faster ones cost more, and trains slow down on slow ones. On flat land a head is a ramp up to the deck; on a
+              slope rising away from the bridge it is level with it. Both heads must be at the same height and the deck must clear the land
+              under it. Water, track and tunnel entrances can be under a bridge; bridges can't cross. Tap a head with the bridge tool or the
+              dynamite to pull a bridge down.
+            </li>
+            <li>
               The arrow buttons on the right (or the ↓ and ↑ keys) take the land off a height step at a time to show the tunnels at that height,
               and put it back.
             </li>
@@ -571,7 +656,7 @@ export function App() {
             <li>
               Each piece costs {money(PIECE_COST)}; building in woods costs {money(TREE_COST)} extra per tile, a foundation {money(FOUNDATION_COST)}{' '}
               per tile, moving a corner of land {money(TERRAFORM_COST)} a step, and a tunnel {money(TUNNEL_COST)} for every tile of it, both
-              entrances included. Stay within budget.
+              entrances included. A bridge costs a piece for each of its tiles plus its own price, which the list shows. Stay within budget.
             </li>
           </ul>
         </details>

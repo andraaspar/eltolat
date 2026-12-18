@@ -2,14 +2,19 @@
 // then runs its trains for a while: every line's trains must keep getting
 // through, and trains of different lines must never meet.
 // Run: npm run check-levels -- [-v]
-import { parseLevel, levelProblems, solve, analyze, randomLevel, hasPiece, isTunnel, type Level, type Tracks } from '../src/game/core.ts';
+import { parseLevel, levelProblems, solve, analyze, randomLevel, hasPiece, isTunnel, isBridge, type Level, type Solution } from '../src/game/core.ts';
 import { LEVELS } from '../src/game/levels.ts';
 import { CAR, CARS, pathAt, Traffic } from '../src/game/traffic.ts';
 
 const GLYPH = ['│', '─', '└', '┌', '┐', '┘'];
 const verbose = process.argv.includes('-v');
 
-function show(lvl: Level, map: string[], tracks: Tracks) {
+function show(lvl: Level, map: string[], { tracks, bridges }: Solution) {
+  const decks = new Set<number>();
+  for (const br of bridges) {
+    const step = Math.floor(br.a / lvl.w) === Math.floor(br.b / lvl.w) ? 1 : lvl.w;
+    for (let i = Math.min(br.a, br.b) + step; i < Math.max(br.a, br.b); i += step) decks.add(i);
+  }
   for (let r = 0; r < lvl.h + 2; r++) {
     let row = '  ';
     for (let c = 0; c < lvl.w + 2; c++) {
@@ -17,15 +22,16 @@ function show(lvl: Level, map: string[], tracks: Tracks) {
       const inside = x >= 0 && y >= 0 && x < lvl.w && y < lvl.h;
       const m = inside ? tracks[y * lvl.w + x] : 0;
       const bits = [0, 1, 2, 3, 4, 5].filter((p) => hasPiece(m, p));
-      row += isTunnel(m) ? '∩' : bits.length === 1 ? GLYPH[bits[0]] : bits.length > 1 ? '┼' : map[r][c];
+      const deck = inside && decks.has(y * lvl.w + x);
+      row += isTunnel(m) ? '∩' : isBridge(m) ? '╪' : bits.length === 1 ? GLYPH[bits[0]] : bits.length > 1 ? '┼' : deck ? '═' : map[r][c];
     }
     console.log(row);
   }
 }
 
 /** Runs the trains for `secs` seconds: why they failed, or null. */
-function trafficProblem(lvl: Level, tracks: Tracks, secs = 240): string | null {
-  const a = analyze(lvl, { tracks, heights: lvl.heights }, Infinity);
+function trafficProblem(lvl: Level, sol: Solution, secs = 240): string | null {
+  const a = analyze(lvl, { tracks: sol.tracks, heights: lvl.heights, bridges: sol.bridges }, Infinity);
   const traffic = new Traffic();
   traffic.sync(lvl, a);
   const dt = 1 / 30;
@@ -40,8 +46,8 @@ function trafficProblem(lvl: Level, tracks: Tracks, secs = 240): string | null {
     const cars = trains.flatMap((t) => Array.from({ length: CARS }, (_, c) => ({ color: t.color, p: pathAt(t.points, t.cum, t.tail + (c + 0.5) * CAR) })));
     for (const A of cars) {
       for (const B of cars) {
-        // Cars in tunnels at other heights, or on the surface over them, pass.
-        if (A.color < B.color && A.p[3] === B.p[3] && Math.hypot(A.p[0] - B.p[0], A.p[1] - B.p[1]) < 0.4) {
+        // Cars in tunnels at other heights, or on the surface over them, pass, as do cars on bridges and under them.
+        if (A.color < B.color && A.p[3] === B.p[3] && Math.abs(A.p[2] - B.p[2]) < 0.75 && Math.hypot(A.p[0] - B.p[0], A.p[1] - B.p[1]) < 0.4) {
           return `trains ${A.color} and ${B.color} meet at ${A.p[0].toFixed(1)},${A.p[1].toFixed(1)}`;
         }
       }
@@ -50,6 +56,8 @@ function trafficProblem(lvl: Level, tracks: Tracks, secs = 240): string | null {
   const stuck = lvl.colors.filter((c) => (runs.get(c) ?? 0) < 10);
   return stuck.length ? `line ${stuck.join(', ')} hardly runs` : null;
 }
+
+const bridgeNote = (sol: Solution) => (sol.bridges.length ? `, ${sol.bridges.length} bridge${sol.bridges.length > 1 ? 's' : ''}` : '');
 
 let failed = false;
 for (const def of LEVELS) {
@@ -66,20 +74,20 @@ for (const def of LEVELS) {
     failed = true;
     continue;
   }
-  const traffic = trafficProblem(lvl, sol.tracks);
-  const ok = analyze(lvl, { tracks: sol.tracks, heights: lvl.heights }, sol.cost).won && !traffic;
+  const traffic = trafficProblem(lvl, sol);
+  const ok = analyze(lvl, { tracks: sol.tracks, heights: lvl.heights, bridges: sol.bridges }, sol.cost).won && !traffic;
   if (!ok) failed = true;
-  console.log(`${ok ? '✓' : '✗'} ${def.name}: cost ${sol.cost} (${ms} ms)${traffic ? `: ${traffic}` : ''}`);
-  if (verbose) show(lvl, def.map, sol.tracks);
+  console.log(`${ok ? '✓' : '✗'} ${def.name}: cost ${sol.cost}${bridgeNote(sol)} (${ms} ms)${traffic ? `: ${traffic}` : ''}`);
+  if (verbose) show(lvl, def.map, sol);
 }
 
 for (const seed of [1, 2, 3, 42, 1234]) {
   const t0 = performance.now();
   const { def, level, solution } = randomLevel(seed);
-  const traffic = trafficProblem(level, solution.tracks);
-  const ok = analyze(level, { tracks: solution.tracks, heights: level.heights }, solution.cost).won && !traffic;
+  const traffic = trafficProblem(level, solution);
+  const ok = analyze(level, { tracks: solution.tracks, heights: level.heights, bridges: solution.bridges }, solution.cost).won && !traffic;
   if (!ok) failed = true;
-  console.log(`${ok ? '✓' : '✗'} ${def.name}: ${level.colors.length} routes, cost ${solution.cost} (${(performance.now() - t0).toFixed(0)} ms)${traffic ? `: ${traffic}` : ''}`);
-  if (verbose) show(level, def.map, solution.tracks);
+  console.log(`${ok ? '✓' : '✗'} ${def.name}: ${level.colors.length} routes, cost ${solution.cost}${bridgeNote(solution)} (${(performance.now() - t0).toFixed(0)} ms)${traffic ? `: ${traffic}` : ''}`);
+  if (verbose) show(level, def.map, solution);
 }
 process.exit(failed ? 1 : 0);

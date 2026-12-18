@@ -96,7 +96,7 @@ export const LEVELS: LevelDef[] = [
   },
   {
     name: 'The river',
-    hint: 'No bridges here. Trees cost extra to clear.',
+    hint: 'Trees cost extra to clear. Going round can be cheaper than a bridge.',
     map: [
       '  a       ',
       ' ..~~..T. ',
@@ -179,6 +179,33 @@ export const LEVELS: LevelDef[] = [
       '012222210',
       '011111110',
       '000000000',
+    ],
+  },
+  {
+    name: 'Bridges',
+    hint: 'The bridge tool builds a bridge between the two tiles you tap, as in OpenTTD. On flat land a head is a ramp up to the deck; on a slope rising away from the bridge it is level with it. Track can run under a bridge.',
+    map: [
+      '     b    ',
+      ' T....~.T ',
+      ' .....~.. ',
+      'a.....~.. ',
+      ' .....~.. ',
+      ' T....~.. ',
+      ' .....~..A',
+      ' T....~.T ',
+      ' TT...~TT ',
+      '     B    ',
+    ],
+    heights: [
+      '222100012',
+      '222100012',
+      '222100012',
+      '222100012',
+      '222100012',
+      '222100012',
+      '222100012',
+      '222100012',
+      '222100012',
     ],
   },
   {

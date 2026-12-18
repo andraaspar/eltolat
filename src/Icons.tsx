@@ -87,6 +87,15 @@ export const TunnelIcon = () => (
   </Svg>
 );
 
+/** An arched bridge over water, with ramps up to its deck. */
+export const BridgeIcon = () => (
+  <Svg>
+    <path d="M1.5 15 L5 10.5 H19 L22.5 15" />
+    <path d="M6.5 10.5 V20 M17.5 10.5 V20 M6.5 18 C8 13.5 16 13.5 17.5 18" />
+    <path class="thin" d="M1.5 21.5 C3 20.8 4 20.8 5.5 21.5 M18.5 21.5 C20 20.8 21 20.8 22.5 21.5 M9 21.5 C10.5 20.8 13.5 20.8 15 21.5" />
+  </Svg>
+);
+
 /** A stick of dynamite with a lit fuse. */
 export const DynamiteIcon = () => (
   <Svg>

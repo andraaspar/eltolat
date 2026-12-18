@@ -6,18 +6,22 @@
 // "world pixels", where a tile is 64x32 like an OpenTTD sprite and one height
 // step is 8 pixels; the caller scales the context to fit.
 import {
+  bridgeFoundation,
   COLORS,
   DX,
   DY,
   edgeZ,
   hasPiece,
+  headOuterZ,
+  isBridge,
   isTunnel,
   MID,
   opp,
   PIECES,
   straightPiece,
-  tunnelKey,
+  linkKey,
   type Analysis,
+  type Bridge,
   type Dir,
   type Gate,
   type Level,
@@ -68,6 +72,7 @@ import {
 import { CAR, CARS, pathAt, type SignalView, type TrainView } from './game/traffic.ts';
 import atlasUrl from './assets/opengfx/sprites.png';
 import atlasData from './assets/opengfx/sprites.json';
+import bridgeData from './assets/opengfx/bridges.json';
 
 /** A rail direction as it looks on screen. */
 export type Heading = '-' | '\\' | '|' | '/';
@@ -80,6 +85,12 @@ export type Hover =
   | { kind: 'tile'; x: number; y: number }
   /** A tap would dig this tunnel, or fill it in; null where none can be dug from the tile. */
   | { kind: 'tunnel'; x: number; y: number; tunnel: Tunnel | null; removing: boolean; problem: string | null }
+  /**
+   * The bridge tool on tile (x, y): start is the head tapped first, if any;
+   * bridge is the one a tap would build (from start to here) or pull down
+   * (tapping a head), or null.
+   */
+  | { kind: 'bridge'; x: number; y: number; start: number | null; bridge: Bridge | null; removing: boolean; problem: string | null }
   /** A tap would raise (dir 1) or lower (dir -1) this corner. */
   | { kind: 'corner'; cx: number; cy: number; dir: 1 | -1 };
 
@@ -181,6 +192,11 @@ function topCorners(lvl: Level, s: State, x: number, y: number, cut: number | nu
   if (isCut(lvl, s.heights, cut, x, y)) return tileCorners(cutHeights(s.heights, cut), lvl.w, x, y);
   if (!mask || isTunnel(mask)) return tileCorners(s.heights, lvl.w, x, y);
   const t = tileSlope(s.heights, lvl.w, x, y);
+  if (isBridge(mask)) {
+    // The top of a bridge head's foundation, which depends only on the bridge's axis.
+    const a = applyFoundation(bridgeFoundation(t.s, hasPiece(mask, 0) ? 2 : 1), t.s);
+    return [0, 1, 2, 3].map((c) => t.z + a.dz + slopeZInCorner(a.s, c as Corner)) as [number, number, number, number];
+  }
   const a = applyFoundation(railFoundation(t.s, maskToBits(mask)), t.s);
   const top = removeHalftile(a.s);
   return [0, 1, 2, 3].map((c) => t.z + a.dz + slopeZInCorner(top, c as Corner)) as [number, number, number, number];
@@ -310,6 +326,29 @@ const houseAt = (i: number) => HOUSES[Math.floor(hash(i, 1) * HOUSES.length)];
 const TUNNEL_SPRITE = 2365;
 /** Flat rail recoloured for bare land, along each game direction. */
 const bareTrack = (d: Dir) => `${d === 0 || d === 2 ? 1012 : 1011}/bare`;
+
+/** OpenTTD's rail bridges (see tools/build-sprites.ts): sprites for each type, in BRIDGE_TYPES order. */
+interface BridgeSprites {
+  name: string;
+  /** Picture for the list of bridges to build. */
+  gui: string;
+  /** By piece (OpenTTD's BridgePieces, north to middle), then axis (X = game N-S, Y = game E-W): floor, roof and pillar. */
+  pieces: (string | null)[][][];
+  /** Heads, by OpenTTD's ramp direction offset, level (0-3) and then ramps (4-7). */
+  heads: string[];
+}
+export const BRIDGE_SPRITES = bridgeData as BridgeSprites[];
+/** OpenTTD's GetBridgeRampDirectionBaseOffset, by the game direction from a head to the other one. */
+const RAMP_OFFSET = [2, 1, 0, 3];
+
+/** OpenTTD's CalcBridgePiece, from the distances (from 1) of a middle tile to the north and south heads. */
+function bridgePiece(north: number, south: number) {
+  if (north === 1) return 0;
+  if (south === 1) return 1;
+  if (north < south) return north & 1 ? 3 : 2;
+  if (north > south) return south & 1 ? 2 : 3;
+  return north & 1 ? 5 : 4;
+}
 
 /** OpenTTD's _slope_to_sprite_offset: which of the 19 ground sprites shows a slope. */
 const slopeSprite = (s: number) => (s < 16 ? s : ({ 23: 16, 27: 17, 29: 15, 30: 18 } as Record<number, number>)[s] ?? 0);
@@ -490,7 +529,7 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         const tunnel = shown.get(i);
         if (tunnel) {
           sprite(ctx, bareTrack(tunnel.dir), px, py);
-          const color = s.dashes && pieceColor(analysis.pieceColors.get(tunnelKey(tunnel)), s.time);
+          const color = s.dashes && pieceColor(analysis.pieceColors.get(linkKey(tunnel)), s.time);
           const [a, b] = PIECES[straightPiece(tunnel.dir)];
           if (color) drawDashes(ctx, L, [...edgeMid(x, y, a), t.z], [...edgeMid(x, y, b), t.z], color);
         }
@@ -513,13 +552,21 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         sprite(ctx, GRASS + slopeSprite(t.s), px, py);
         continue;
       }
+      if (isBridge(mask)) {
+        // OpenTTD's bridge head: its foundation and grass here, the head itself with the things that stand up.
+        const b = analysis.bridgeAt.get(i);
+        const f = b ? b.heads[i === b.a ? 0 : 1].f : F_NONE;
+        const top = drawFoundation(ctx, px, py + t.z * Z, f, t.s, t.z);
+        sprite(ctx, GRASS + slopeSprite(top.s), px, py + (t.z - top.z) * Z);
+        continue;
+      }
       if (isTunnel(mask)) {
         // OpenTTD's tunnel entrance: the back part here, the front part with the things that stand up.
         const tunnel = analysis.tunnels.get(i);
         if (!tunnel) continue;
         const d = inward(tunnel, i);
         sprite(ctx, TUNNEL_SPRITE + d * 2, px, py);
-        const color = s.dashes && pieceColor(analysis.pieceColors.get(tunnelKey(tunnel)), s.time);
+        const color = s.dashes && pieceColor(analysis.pieceColors.get(linkKey(tunnel)), s.time);
         // The dashes run up to the portal.
         if (color) drawDashes(ctx, L, [...edgeMid(x, y, opp(d)), t.z], [x + 0.5, y + 0.5, t.z], color);
         continue;
@@ -671,22 +718,28 @@ function drawGateMarks(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
 // ground (in tiles) and is drawn after everything whose box lies behind it.
 
 interface Thing {
-  /** Ground box, in tiles. Larger x or y is nearer the viewer. */
+  /** Box, in tiles and height steps. Larger x, y or z is nearer the viewer. */
   x0: number;
   x1: number;
   y0: number;
   y1: number;
+  z0: number;
+  z1: number;
   rect: { x0: number; y0: number; x1: number; y1: number };
   draw: () => void;
 }
 
+type Box = [x0: number, x1: number, y0: number, y1: number, z0: number, z1: number];
+
+/** A sprite standing in a box; `after` draws on top of it, such as the dashes on a bridge. */
 function thing(
   ctx: CanvasRenderingContext2D,
   L: Layout,
   name: string | number,
   at: Point3,
-  box: [number, number, number, number],
+  box: Box,
   alpha = 1,
+  after?: () => void,
 ): Thing {
   const [sx, sy] = project(L, at[0], at[1], at[2]);
   return {
@@ -697,17 +750,23 @@ function thing(
       ctx.globalAlpha = alpha;
       sprite(ctx, name, sx, sy);
       ctx.globalAlpha = 1;
+      after?.();
     },
   };
 }
 
-const boxOf = (box: [number, number, number, number]) => ({ x0: box[0], x1: box[1], y0: box[2], y1: box[3] });
+const boxOf = (box: Box) => ({ x0: box[0], x1: box[1], y0: box[2], y1: box[3], z0: box[4], z1: box[5] });
+
+/** How tall things are, in height steps: trains and what stands beside the track stay under bridges, as in OpenTTD. */
+const TREE_HEIGHT = 6;
+const HOUSE_HEIGHT = 4;
+const LOW_HEIGHT = 0.75;
 
 /** A tree stump in pixels, its bottom middle on the ground: cut wood, growth ring, lit and shaded bark. */
 const STUMP = ['.aaa.', 'abbba', 'kaaak', 'kkkdd', '.kkd.'];
 const STUMP_COLORS: Record<string, string> = { a: '#d9b77e', b: '#a87b45', k: '#7a5230', d: '#4f3420' };
 
-function stumpThing(ctx: CanvasRenderingContext2D, L: Layout, at: Point3, box: [number, number, number, number]): Thing {
+function stumpThing(ctx: CanvasRenderingContext2D, L: Layout, at: Point3, box: Box): Thing {
   const [px, py] = project(L, at[0], at[1], at[2]);
   const x = Math.round(px) - 2, y = Math.round(py) - STUMP.length + 1;
   return {
@@ -727,7 +786,8 @@ function stumpThing(ctx: CanvasRenderingContext2D, L: Layout, at: Point3, box: [
 }
 
 const overlaps = (a: Thing['rect'], b: Thing['rect']) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-const behind = (a: Thing, b: Thing) => a.x1 <= b.x0 || a.y1 <= b.y0;
+/** OpenTTD's test of whether a lies behind b: so it is along some axis. */
+const behind = (a: Thing, b: Thing) => a.x1 <= b.x0 || a.y1 <= b.y0 || a.z1 <= b.z0;
 
 /** Painter's order: back to front, settling overlaps by the ground boxes. */
 function sortThings(things: Thing[]): Thing[] {
@@ -741,8 +801,11 @@ function sortThings(things: Thing[]): Thing[] {
       const a = things[i], b = things[j];
       if (!overlaps(a.rect, b.rect)) continue;
       const ab = behind(a, b), ba = behind(b, a);
-      // Unclear cases keep the rough depth order.
-      const [first, second] = ab && !ba ? [i, j] : ba && !ab ? [j, i] : [i, j];
+      // Boxes behind each other along different axes can't really overlap on
+      // screen, only their sprites' rectangles do: leave their order to the
+      // others. Boxes that meet keep the rough depth order.
+      if (ab && ba) continue;
+      const [first, second] = ab ? [i, j] : ba ? [j, i] : [i, j];
       after[first].push(second);
       blockers[second]++;
     }
@@ -771,6 +834,7 @@ const EDGE_BOX = (x: number, y: number, d: Dir): [number, number, number, number
 function sceneryThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: Thing[]) {
   const { level: lvl } = s;
   const { tracks, heights: H } = s.state;
+  const bridged = new Set(s.analysis.bridges.flatMap((b) => b.tiles));
   for (let y = 0; y < lvl.h; y++) {
     for (let x = 0; x < lvl.w; x++) {
       const i = y * lvl.w + x;
@@ -780,11 +844,11 @@ function sceneryThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: 
       if (tunnel) {
         // The front of the portal: the hillside over the tunnel mouth, as OpenTTD sorts it, along the inner edge.
         const d = inward(tunnel, i);
-        out.push(thing(ctx, L, TUNNEL_SPRITE + d * 2 + 1, [x + 15 / 16, y + 15 / 16, tunnel.z], EDGE_BOX(x, y, d)));
+        out.push(thing(ctx, L, TUNNEL_SPRITE + d * 2 + 1, [x + 15 / 16, y + 15 / 16, tunnel.z], [...EDGE_BOX(x, y, d), tunnel.z, tunnel.z + 1]));
         continue;
       }
-      // Trees are cleared where track is laid.
-      if (kind === 'T' && !tracks[i]) {
+      // Trees are cleared where track is laid and under bridges.
+      if (kind === 'T' && !tracks[i] && !bridged.has(i)) {
         const count = 2 + Math.floor(hash(i, 3) * 3);
         for (let k = 0; k < count; k++) {
           // Spread the trees over the four quarters of the tile.
@@ -793,17 +857,113 @@ function sceneryThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: 
           const ty = y + 0.15 + (q >> 1) * 0.45 + hash(i, k + 20) * 0.25;
           const name = TREES[Math.floor(hash(i, k + 30) * TREES.length)];
           const at: Point3 = [tx, ty, groundZ(lvl, H, tx, ty)];
-          const box: [number, number, number, number] = [tx - 0.1, tx + 0.1, ty - 0.1, ty + 0.1];
+          const box: Box = [tx - 0.1, tx + 0.1, ty - 0.1, ty + 0.1, at[2], at[2] + TREE_HEIGHT];
           out.push(s.trees ? thing(ctx, L, name, at, box) : stumpThing(ctx, L, at, box));
         }
       } else if (kind === 'H') {
         const z = tileSlope(H, lvl.w, x, y).z;
         const house = houseAt(i);
         const name = s.buildings ? house.built[1] : house.site[1];
-        if (name !== null) out.push(thing(ctx, L, name, [x, y, z], [x + 0.1, x + 0.9, y + 0.1, y + 0.9]));
+        if (name !== null) out.push(thing(ctx, L, name, [x, y, z], [x + 0.1, x + 0.9, y + 0.1, y + 0.9, z, z + HOUSE_HEIGHT]));
       }
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Bridges, drawn as OpenTTD's DrawTile_TunnelBridge and DrawBridgeMiddle do.
+// The boxes are OpenTTD's too, except that the floor's covers the whole tile
+// under the deck (OpenTTD adds an empty box there for that), so that whatever
+// is under the bridge is drawn before it.
+
+/** OpenTTD's BRIDGE_Z_START: how far below the deck bridge sprites are placed, in pixels. */
+const BRIDGE_Z_START = 3;
+
+function bridgeThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: Thing[]) {
+  const { level: lvl, analysis, cut } = s;
+  for (const b of analysis.bridges) {
+    // Bridges above the cut are hidden with the land.
+    if (cut !== null && b.z > cut) continue;
+    const spr = BRIDGE_SPRITES[b.type];
+    const color = s.dashes ? pieceColor(analysis.pieceColors.get(linkKey(b)), s.time) : null;
+    // OpenTTD's X axis is the game's N-S.
+    const axis = b.dir === 2 ? 0 : 1;
+    const last = b.tiles.length - 1;
+    b.tiles.forEach((i, k) => {
+      const x = i % lvl.w, y = Math.floor(i / lvl.w);
+      if (k === 0 || k === last) {
+        const h = b.heads[k ? 1 : 0];
+        const d = k ? opp(b.dir) : b.dir; // towards the other head
+        const flat = h.s === SLOPE_FLAT;
+        const name = spr.heads[RAMP_OFFSET[d] + (flat ? 4 : 0)];
+        // A ramp's box is flat, so that a train on it is drawn after it.
+        out.push(
+          thing(ctx, L, name, [x, y, h.z], [x, x + 1, y, y + 1, h.z, h.z + (flat ? 0 : 1)], 1, () => {
+            if (color) drawDashes(ctx, L, [...edgeMid(x, y, opp(d)), headOuterZ(h)], [...edgeMid(x, y, d), b.z], color);
+          }),
+        );
+        return;
+      }
+      // The heads are north (a) and south (b) of the middle.
+      const [floor, roof, pillar] = spr.pieces[bridgePiece(k, last - k)][axis];
+      const z = b.z - BRIDGE_Z_START / Z;
+      const dashes = () => {
+        if (color) drawDashes(ctx, L, [...edgeMid(x, y, opp(b.dir)), b.z], [...edgeMid(x, y, b.dir), b.z], color);
+      };
+      if (floor) out.push(thing(ctx, L, floor, [x, y, z], [x, x + 1, y, y + 1, b.z - 1 / Z, b.z], 1, dashes));
+      if (roof) {
+        // The front of the bridge, between the train and the viewer, along the front edge.
+        const at: Point3 = axis === 0 ? [x + 12 / 16, y, z] : [x, y + 12 / 16, z];
+        const box: Box = axis === 0 ? [x + 15 / 16, x + 1, y, y + 1, b.z, b.z + 5] : [x, x + 1, y + 15 / 16, y + 1, b.z, b.z + 5];
+        out.push(thing(ctx, L, roof, at, box));
+      }
+      if (pillar) pillarThings(ctx, L, s, out, pillar, x, y, axis, b.z * Z - BRIDGE_Z_START);
+    });
+  }
+}
+
+/**
+ * OpenTTD's DrawBridgePillars: columns of pillar sprites, 8 pixels apiece,
+ * from under the deck (zTop, in pixels) down to the ground at the front and
+ * back edges of the tile, with half a pillar more where one side of an edge
+ * is lower.
+ */
+function pillarThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, out: Thing[], name: string, x: number, y: number, axis: number, zTop: number) {
+  const [cw, cs, ce, cn] = topCorners(s.level, s.state, x, y, s.cut).map((v) => v * Z);
+  // GetSlopePixelZOnEdge on the edges the bridge crosses: the front and back corner of each.
+  const [frontN, frontS, backN, backS] = axis === 0 ? [ce, cs, cn, cw] : [cw, cs, cn, ce];
+  const pillar = (fx: number, fy: number, cz: number, half: 0 | 1 | null) => {
+    const [px, py] = project(L, fx, fy, cz / Z);
+    const box: Box = axis === 0 ? [fx, fx + 2 / 16, y, y + 1, (cz - 5) / Z, (cz + 1) / Z] : [x, x + 1, fy, fy + 2 / 16, (cz - 5) / Z, (cz + 1) / Z];
+    out.push({
+      ...boxOf(box),
+      rect: spriteRect(name, px, py),
+      draw: () => {
+        if (half === null) return sprite(ctx, name, px, py);
+        // OpenTTD's half_pillar_sub_sprite: the north or south half, split a little way from the anchor.
+        const ax = Math.round(px), big = 200;
+        const split = ax + (axis === 0 ? -14 : 16);
+        ctx.save();
+        ctx.beginPath();
+        if ((axis === 0) === (half === 0)) ctx.rect(split, py - big, big, 2 * big);
+        else ctx.rect(split - big, py - big, big, 2 * big);
+        ctx.clip();
+        sprite(ctx, name, px, py);
+        ctx.restore();
+      },
+    });
+  };
+  const column = (fx: number, fy: number, top: number, n: number, so: number) => {
+    const bottom = Math.max(n, so);
+    let cz = top;
+    for (; cz >= bottom; cz -= Z) pillar(fx, fy, cz, null);
+    if (n < bottom) pillar(fx, fy, cz, 0);
+    if (so < bottom) pillar(fx, fy, cz, 1);
+  };
+  column(axis === 0 ? x + 12 / 16 : x, axis === 0 ? y : y + 12 / 16, zTop, frontN, frontS);
+  // The back ones, without the top two parts, which the bridge hides.
+  const top = zTop - 2 * Z;
+  if (backN <= top || backS <= top) column(axis === 0 ? x + 3 / 16 : x, axis === 0 ? y : y + 3 / 16, top, backN, backS);
 }
 
 // ---------------------------------------------------------------------------
@@ -816,9 +976,11 @@ function sceneryThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: 
  * at the height the land is cut down to.
  */
 function trainSeen(lvl: Level, H: Heights, cut: number | null, p: PathPoint): boolean {
-  const [fx, fy, , tunnel, depth] = p;
+  const [fx, fy, z, tunnel, depth] = p;
   if (cut !== null && tunnel === cut) return true;
   if (tunnel >= 0 && depth >= 0.5) return false;
+  // Above the cut: on a bridge, which is hidden then.
+  if (cut !== null && tunnel < 0 && z > cut + 1e-6) return false;
   const x = Math.min(lvl.w - 1, Math.max(0, Math.floor(fx))), y = Math.min(lvl.h - 1, Math.max(0, Math.floor(fy)));
   return !isCut(lvl, H, cut, x, y);
 }
@@ -852,7 +1014,7 @@ function trainThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, train: 
     const name = `${(k === CARS - 1 ? ENGINE : WAGON) + view(bx - ax, by - ay)}/${train.color}`;
     const l = Math.hypot(bx - ax, by - ay) || 1;
     const hx = Math.abs(bx - ax) / l * 0.22 + 0.08, hy = Math.abs(by - ay) / l * 0.22 + 0.08;
-    out.push(thing(ctx, L, name, [p[0], p[1], p[2]], [p[0] - hx, p[0] + hx, p[1] - hy, p[1] + hy], fade(p[0], p[1])));
+    out.push(thing(ctx, L, name, [p[0], p[1], p[2]], [p[0] - hx, p[0] + hx, p[1] - hy, p[1] + hy, p[2], p[2] + LOW_HEIGHT], fade(p[0], p[1])));
   }
 }
 
@@ -861,7 +1023,7 @@ function signalThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, out: T
   for (const sig of s.signals) {
     if (!trainSeen(s.level, s.state.heights, s.cut, sig.at)) continue;
     const [x, y, z] = sig.at;
-    out.push(thing(ctx, L, `sig${sig.facing * 2 + (sig.green ? 1 : 0)}`, [x, y, z], [x - 0.03, x + 0.03, y - 0.03, y + 0.03]));
+    out.push(thing(ctx, L, `sig${sig.facing * 2 + (sig.green ? 1 : 0)}`, [x, y, z], [x - 0.03, x + 0.03, y - 0.03, y + 0.03, z, z + LOW_HEIGHT]));
   }
 }
 
@@ -933,6 +1095,38 @@ function drawHover(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, h: Hover)
   const bad = h.kind !== 'tile' && !!h.problem;
   const removing = h.kind === 'tile' || h.removing;
   const color = removing || bad ? 'rgba(255,60,60,0.95)' : 'rgba(255,255,255,0.9)';
+  if (h.kind === 'bridge') {
+    // The heads, and the way over the bridge: up from each outer edge to the deck.
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    const b = h.bridge;
+    const tiles = new Set([h.y * lvl.w + h.x, ...(h.start !== null ? [h.start] : []), ...(b ? [b.a, b.b] : [])]);
+    for (const i of tiles) {
+      outlineTile(ctx, L, lvl, state, s.cut, i % lvl.w, Math.floor(i / lvl.w));
+      ctx.stroke();
+    }
+    if (!b) {
+      if (bad) cross(ctx, ...project(L, h.x + 0.5, h.y + 0.5, tileSlope(state.heights, lvl.w, h.x, h.y).z + 0.5), CONFLICT);
+      return;
+    }
+    const ax = b.a % lvl.w, ay = Math.floor(b.a / lvl.w), bx = b.b % lvl.w, by = Math.floor(b.b / lvl.w);
+    const pts = [
+      project(L, ...edgeMid(ax, ay, opp(b.dir)), headOuterZ(b.heads[0])),
+      project(L, ...edgeMid(ax, ay, b.dir), b.z),
+      project(L, ...edgeMid(bx, by, opp(b.dir)), b.z),
+      project(L, ...edgeMid(bx, by, b.dir), headOuterZ(b.heads[1])),
+    ];
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash(removing || bad ? [3, 4] : []);
+    ctx.beginPath();
+    for (const p of pts) ctx.lineTo(...p);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (bad) cross(ctx, (pts[1][0] + pts[2][0]) / 2, (pts[1][1] + pts[2][1]) / 2, CONFLICT);
+    return;
+  }
   if (h.kind === 'tunnel') {
     // Both entrances, and the tunnel between them, straight and level.
     const t = h.tunnel;
@@ -993,6 +1187,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene) {
 
   const things: Thing[] = [];
   sceneryThings(ctx, s, L, things);
+  bridgeThings(ctx, s, L, things);
   signalThings(ctx, L, s, things);
   for (const t of s.trains) trainThings(ctx, L, s, t, things);
   for (const t of sortThings(things)) t.draw();

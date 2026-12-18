@@ -128,13 +128,24 @@ button.round.scenery.off {
 }
 
 .headings button {
-  /* Eight buttons and a divider fit a narrow phone. */
-  width: clamp(32px, calc((100vw - 92px) / 8), 56px);
+  /* Nine buttons and a divider fit a narrow phone. */
+  width: clamp(30px, calc((100vw - 96px) / 9), 56px);
   height: 48px;
   padding: 4px;
   display: grid;
   place-items: center;
   font-size: 1.3rem;
+}
+
+/* The narrowest phones: tighter spacing. */
+@media (max-width: 360px) {
+  .headings {
+    gap: 3px;
+    padding: 4px;
+  }
+  .headings button {
+    width: calc((100vw - 60px) / 9);
+  }
 }
 
 /* Depth: back up, the layers, go deeper */
@@ -193,7 +204,7 @@ button.round.scenery.off {
   }
   .headings button {
     width: 56px;
-    height: clamp(28px, calc((100vh - 76px) / 8), 38px);
+    height: clamp(26px, calc((100vh - 96px) / 9), 38px);
   }
   .headings .sep {
     width: auto;
@@ -607,4 +618,53 @@ button.active {
   align-self: stretch;
   margin: 4px 1px;
   background: var(--line);
+}
+
+/* Select rail bridge */
+
+.popup.bridges {
+  width: min(380px, 100%);
+  max-height: min(70vh, 520px);
+  border-color: var(--line);
+  text-align: left;
+}
+
+.popup.bridges strong {
+  color: inherit;
+  font-size: 1.05rem;
+}
+
+.popup.bridges ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.popup.bridges li button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  align-items: center;
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.bridge-picture {
+  grid-row: span 2;
+  image-rendering: pixelated;
+}
+
+.popup.bridges .bridge-name {
+  color: var(--text, inherit);
+  font-weight: 600;
+}
+
+.popup.bridges .bridge-info {
+  font-size: 0.85rem;
 }
