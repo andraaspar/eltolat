@@ -560,35 +560,7 @@ function drawSkirt(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
 
 // ---------------------------------------------------------------------------
 // Gates: a block of land just outside the map at the gate's own height, with
-// track on top fading out away from the map, and an arrow.
-
-const fadeCache = new Map<string, HTMLCanvasElement>();
-
-/** A track sprite fading out towards edge d of its tile, drawn into its own canvas. */
-function fadedTrack(name: number, d: Dir): { canvas: HTMLCanvasElement; ox: number; oy: number } {
-  const [sx, sy, w, h, ox, oy] = FRAMES[name];
-  const key = `${name}/${d}`;
-  let c = fadeCache.get(key);
-  if (!c) {
-    c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    const g = c.getContext('2d')!;
-    g.drawImage(atlas, sx, sy, w, h, 0, 0, w, h);
-    // Edge midpoints relative to the sprite's anchor, then to the canvas.
-    const mid = (e: Dir): Point => [(MID[e][0] - MID[e][1]) * 16 - ox, 16 + (MID[e][0] + MID[e][1]) * 8 - oy];
-    const [x0, y0] = mid(opp(d)), [x1, y1] = mid(d);
-    const grad = g.createLinearGradient(x0, y0, x1, y1);
-    grad.addColorStop(0, 'rgba(0,0,0,1)');
-    grad.addColorStop(0.3, 'rgba(0,0,0,1)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    g.globalCompositeOperation = 'destination-in';
-    g.fillStyle = grad;
-    g.fillRect(0, 0, w, h);
-    fadeCache.set(key, c);
-  }
-  return { canvas: c, ox, oy };
-}
+// track on top, and an arrow.
 
 /** Height a gate's block shows at: its own, or where the land is cut away. */
 const gateTop = (g: Gate, cut: number | null) => (cut === null ? g.z : Math.min(g.z, cut));
@@ -627,15 +599,13 @@ function drawGateBlocks(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, fron
     ctx.moveTo(...project(L, x + 1, y + 1, z));
     ctx.lineTo(...project(L, x + 1, y + 1, BASE));
     ctx.stroke();
-    // The top: grass and track, or bare land where it is cut away.
+    // The top: track, or bare land where it is cut away.
     const [px, py] = project(L, x, y, z);
     if (z < g.z) {
       sprite(ctx, BARE, px, py);
       continue;
     }
-    sprite(ctx, GRASS, px, py);
-    const { canvas, ox, oy } = fadedTrack(g.dir === 0 || g.dir === 2 ? 1012 : 1011, g.dir);
-    ctx.drawImage(canvas, Math.round(px) + ox, Math.round(py) + oy);
+    sprite(ctx, g.dir === 0 || g.dir === 2 ? 1012 : 1011, px, py);
   }
 }
 
