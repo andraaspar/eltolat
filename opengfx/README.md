@@ -24,7 +24,7 @@ base graphics, `media/baseset/openttd/signals.png`, with the offsets from
 `signals.nfo` next to it: "Pre-signal, semaphore, and PBS graphics by Michael
 Blunck". OpenTTD is free software under the GNU General Public License version 2.
 
-Source: https://github.com/OpenTTD/OpenTTD, commit 237f71bc54ec1f94b9280135ff430aa4b1b7e5fc.
+Source: https://github.com/OpenTTD/OpenTTD, commit b3fc0beefeee4861147f0501630b9246d5c9d59f.
 
 ## Bridges
 
@@ -34,6 +34,15 @@ piece of its middle), with its recolouring, as OpenTTD's
 `src/table/bridge_land.h` lays them out, and gives each type's name,
 lengths, price and speed from OpenTTD's `_orig_bridge` table and English
 strings.
+
+## Houses
+
+`houses.json` lists OpenTTD's houses that fit on one tile, outside Toyland,
+as OpenTTD's `src/table/town_land.h` defines them: each house's name, the
+climates and town zones it is built in, and the OpenGFX sprites for its ground
+and building, finished and while being built, with the box OpenTTD sorts the
+building by. The snow, desert, farmland and fence sprites, and the sub-arctic
+and sub-tropical replacements, are OpenGFX's too.
 
 ## OpenGFX credits
 
