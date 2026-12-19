@@ -15,7 +15,7 @@
 //
 // OpenGFX and OpenTTD are GPL-2.0; the generated atlas is too. See
 // src/assets/opengfx/README.md.
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { decode, encode } from 'fast-png';
@@ -238,6 +238,145 @@ const WATER: Def = [4061, 'sprites/png/terrain/waterfeatures/seashore_temperate.
 const WATER_RAMP = [0xd9, 0xda, 0xdb, 0xdc, 0xdd];
 
 // ---------------------------------------------------------------------------
+// OpenGFX's sprite files, read in full: every base_graphics block in a list
+// of pnml files, its templates expanded, by sprite number. A climate's
+// replacement sprites (sprites/arctic, sprites/tropical) are numbered within
+// that climate's own file, and map onto base sprite numbers by OpenTTD's
+// src/table/landscape_sprite.h, as OpenTTD loads them.
+
+type Entry = Def | Map<number, number>;
+type Climate = 'arctic' | 'tropic';
+
+/** OpenGFX's templates (sprites/templates/sprite_templates.pnml): name -> parameters and body. */
+const templates = new Map<string, { params: string[]; body: string }>();
+for (const m of readFileSync(join(src, 'sprites/templates/sprite_templates.pnml'), 'utf8').matchAll(/template\s+(\w+)\s*\(([^)]*)\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)) {
+  templates.set(m[1], { params: m[2].split(',').map((p) => p.trim()).filter(Boolean), body: m[3] });
+}
+
+/** An arithmetic expression of numbers, as in a pnml sprite rectangle. */
+function evaluate(expr: string): number {
+  if (!/^[\d\s+\-*/()]+$/.test(expr)) fail(`can't evaluate ${expr}`);
+  return Function(`"use strict"; return (${expr});`)() as number;
+}
+
+/** The sprites in the body of a base_graphics block, its templates expanded, in order. */
+function entries(body: string, file: string, vars: Record<string, string> = {}): Entry[] {
+  const sub = (v: string) => v.trim().replace(/\b[A-Za-z_]\w*\b/g, (w) => vars[w] ?? w);
+  const out: Entry[] = [];
+  body = body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const re = /\[([^\]]*)\]|(\w+)\s*\(([^)]*)\)|recolour_sprite\s*\{([^}]*)\}/g;
+  for (const m of body.matchAll(re)) {
+    if (m[1] !== undefined) {
+      const f = m[1].split(',').map(sub);
+      const nums = f.slice(0, 6).map(evaluate);
+      const named = f.slice(6).find((v) => /^".*"$/.test(v));
+      out.push([0, named ? named.slice(1, -1) : file, ...(nums as [number, number, number, number, number, number])]);
+    } else if (m[2]) {
+      const t = templates.get(m[2]) ?? fail(`no template ${m[2]}`);
+      const args = m[3].split(',').map(sub);
+      const v: Record<string, string> = {};
+      t.params.forEach((p, k) => (v[p] = args[k]?.startsWith('"') ? args[k] : `(${args[k]})`));
+      out.push(...entries(t.body, file, v));
+    } else {
+      out.push(recolour(m[4]));
+    }
+  }
+  return out;
+}
+
+/** A recolour sprite's body: palette index -> index. */
+function recolour(body: string): Map<number, number> {
+  const map = new Map<number, number>();
+  for (const line of body.split(';')) {
+    const r = line.trim().match(/^(0x[0-9A-F]+)(?:\.\.(0x[0-9A-F]+))?:\s*(0x[0-9A-F]+)(?:\.\.(0x[0-9A-F]+))?$/i);
+    if (!r) continue;
+    const a = Number(r[1]), b = r[2] ? Number(r[2]) : a, to = Number(r[3]);
+    for (let k = a; k <= b; k++) map.set(k, r[4] ? to + (k - a) : to);
+  }
+  return map;
+}
+
+/** Every sprite in the pnml files of a directory, by its number there. */
+function readSpriteDir(dir: string): Map<number, Entry> {
+  const out = new Map<number, Entry>();
+  for (const f of readdirSync(join(src, dir)).filter((f) => f.endsWith('.pnml')).sort()) {
+    const text = readFileSync(join(src, dir, f), 'utf8');
+    for (const m of text.matchAll(/base_graphics\s+\w+\(\s*(\d+)\s*,\s*"([^"]*)"\s*\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)) {
+      let list: Entry[];
+      try {
+        list = entries(m[3], m[2]);
+      } catch {
+        continue; // Templates from elsewhere (faces, vehicles): sprites not used here.
+      }
+      list.forEach((e, k) => {
+        if (Array.isArray(e)) e[0] = Number(m[1]) + k;
+        out.set(Number(m[1]) + k, e);
+      });
+    }
+  }
+  return out;
+}
+
+const BASE_SPRITES = readSpriteDir('sprites/base');
+const sprite = (n: number): Def => {
+  const e = BASE_SPRITES.get(n);
+  return Array.isArray(e) ? e : fail(`no OpenGFX sprite ${n}`);
+};
+const palette = (n: number): Map<number, number> => {
+  const e = BASE_SPRITES.get(n);
+  return e instanceof Map ? e : fail(`no OpenGFX recolour sprite ${n}`);
+};
+
+/** A climate's replacement sprites, by the base sprite they replace. */
+function readClimate(climate: Climate): Map<number, Def> {
+  const text = readFileSync(join(openttd, 'src/table/landscape_sprite.h'), 'utf8');
+  const name = climate === 'arctic' ? 'arctic' : 'tropic';
+  const block = text.match(new RegExp(`_landscape_spriteindexes_${name}\\[\\] = \\{([^;]*)\\};`))![1];
+  const local = readSpriteDir(`sprites/${climate === 'arctic' ? 'arctic' : 'tropical'}`);
+  const out = new Map<number, Def>();
+  let k = 0;
+  for (const m of block.matchAll(/\{\s*(0x[0-9A-Fa-f]+),\s*(0x[0-9A-Fa-f]+)\s*\}/g)) {
+    for (let n = Number(m[1]); n <= Number(m[2]); n++, k++) {
+      const e = local.get(k);
+      if (Array.isArray(e)) out.set(n, [n, e[1], e[2], e[3], e[4], e[5], e[6], e[7]]);
+    }
+  }
+  return out;
+}
+const CLIMATES: Record<Climate, Map<number, Def>> = { arctic: readClimate('arctic'), tropic: readClimate('tropic') };
+
+/** The 19 sprites of one ground type on every slope, from its first sprite number. */
+const groundSet = (first: number) => Array.from({ length: 19 }, (_, k) => first + k);
+const span = (first: number, n: number) => Array.from({ length: n }, (_, k) => first + k);
+
+/** Base sprites cut as they are, by number. */
+const MORE: number[] = [
+  // Snow on every slope, 1/4 to 4/4 (OpenTTD's _clear_land_sprites_snow_desert).
+  ...groundSet(4493), ...groundSet(4512), ...groundSet(4531), ...groundSet(4550),
+  // Rail on snow: the same 26 sprites as rail on grass, from 1037 (OpenTTD's snow_offset).
+  ...span(1037, 26),
+  // Rail tunnel entrances on snow (OpenTTD's tunnel sprite + 32).
+  ...span(2397, 8),
+  // Farm fields on every slope: some of OpenTTD's _clear_land_sprites_farmland, and the hedges and fences round them.
+  ...[4145, 4183, 4221, 4259, 4278].flatMap(groundSet),
+  ...span(4090, 36),
+  // Concrete, under town buildings.
+  1420,
+  // Arctic trees, full-grown (the 4th of each 7), and their snowy versions.
+  ...[1709, 1716, 1723, 1730, 1737, 1744, 1751, 1758].flatMap((n) => [n + 3, n + 56 + 3]),
+  // Tropical trees, full-grown: rainforest trees and palms, and cacti.
+  ...[1821, 1828, 1835, 1842, 1863, 1870, 1877, 1884, 1891, 1898, 1905, 1926, 1912, 1919].map((n) => n + 3),
+];
+
+/** Base sprites a climate replaces, cut as that climate has them, named number/climate. */
+const CLIMATE_SPRITES: Record<Climate, number[]> = {
+  // Grass, rail on grass and its overlays, tunnel entrances, foundations.
+  arctic: [...groundSet(3981), ...span(1005, 32), ...span(2365, 8), ...span(990, 14)],
+  // The same, and desert (1/2 and full, in place of snow), rail on it and tunnels in it.
+  tropic: [...groundSet(3981), ...span(1005, 32), ...span(2365, 8), ...span(990, 14), ...groundSet(4493), ...groundSet(4550), ...span(1037, 26), ...span(2397, 8)],
+};
+
+// ---------------------------------------------------------------------------
 
 interface Indexed {
   w: number;
@@ -267,16 +406,27 @@ interface Sprite {
   rgba: Uint8Array;
 }
 
+/**
+ * OpenTTD's own palette (src/table/palettes.h). OpenGFX's image files leave
+ * indices 1 to 9 as magenta placeholders, which some recolour sprites (such
+ * as PALETTE_TO_STRUCT_WHITE on houses) map onto, as do a few pixels of
+ * their own: OpenTTD, which reads the indices, draws them in its greys.
+ */
+const OTTD_PALETTE = [...readFileSync(join(openttd, 'src/table/palettes.h'), 'utf8').split('static const Palette _palette')[1].matchAll(/M\(\s*(\d+),\s*(\d+),\s*(\d+)\)/g)]
+  .slice(0, 255)
+  .map((m) => [Number(m[1]), Number(m[2]), Number(m[3])]);
+const colourOf = (img: Indexed, idx: number) => (idx >= 1 && idx <= 9 ? OTTD_PALETTE[idx - 1] : img.palette[idx]);
+
 function cut(def: Def, name: string, remap: Map<number, number> = new Map()): Sprite {
   const [, file, x, y, w, h, ox, oy] = def;
   const img = load(file);
   const rgba = new Uint8Array(w * h * 4);
   for (let j = 0; j < h; j++) {
     for (let i = 0; i < w; i++) {
-      let idx = img.data[(y + j) * img.w + x + i];
+      const idx = img.data[(y + j) * img.w + x + i];
       if (idx === 0) continue; // index 0 is transparent
-      idx = remap.get(idx) ?? idx;
-      const [r, g, b] = img.palette[idx];
+      const to = remap.get(idx);
+      const [r, g, b] = colourOf(img, to ?? idx);
       rgba.set([r, g, b, 255], (j * w + i) * 4);
     }
   }
@@ -298,6 +448,85 @@ for (let f = 0; f < WATER_RAMP.length; f++) {
 }
 const bridges = readBridges();
 for (const [name, def, remap] of bridges.sprites) sprites.push(cut(def, name, remap));
+
+for (const n of MORE) sprites.push(cut(sprite(n), String(n)));
+for (const [climate, list] of Object.entries(CLIMATE_SPRITES) as [Climate, number[]][]) {
+  for (const n of list) sprites.push(cut(CLIMATES[climate].get(n) ?? fail(`${climate} has no sprite ${n}`), `${n}/${climate}`));
+  // Water, shimmering as in the temperate set.
+  const water = CLIMATES[climate].get(WATER[0]) ?? fail(`${climate} has no water`);
+  for (let f = 0; f < WATER_RAMP.length; f++) {
+    const remap = new Map(WATER_RAMP.map((from, k) => [from, WATER_RAMP[(k + f) % WATER_RAMP.length]]));
+    sprites.push(cut(water, `${WATER[0]}/${climate}/${f}`, remap));
+  }
+}
+// The extra foundations of each climate: the same sprites, in the same order, in that climate's block.
+{
+  const text = readFileSync(join(src, 'sprites/extra/extra-foundations.pnml'), 'utf8');
+  const block = (c: string) => {
+    const at = text.indexOf(`climate == CLIMATE_${c}`);
+    return entries(text.slice(text.indexOf('{', text.indexOf('replacenew', at)) + 1, text.indexOf('\n\t}', at)), '') as Def[];
+  };
+  const temperate = block('TEMPERATE');
+  for (const [climate, c] of [['arctic', 'ARCTIC'], ['tropic', 'TROPICAL']] as const) {
+    const own = block(c);
+    for (const [name, file, x, y, ...rest] of EXTRA) {
+      const k = temperate.findIndex((d) => d[1] === file && d[2] === x && d[3] === y);
+      if (k < 0) fail(`no extra foundation at ${x},${y}`);
+      const [, f2, x2, y2, w2, h2] = own[k];
+      sprites.push(cut([0, f2, x2, y2, w2, h2, rest[2], rest[3]], `${name}/${climate}`));
+    }
+  }
+}
+const houses = readHouses();
+for (const [name, def, remap] of houses) sprites.push(cut(def, name, remap));
+
+/**
+ * Reads OpenTTD's houses (src/table/town_land.h) and writes houses.json: for
+ * each house that fits on one tile, outside Toyland, its name, the zones
+ * OpenTTD builds it in, and its ground and building, when finished (one for
+ * each of its colours) and in the first stage of building it, with the box
+ * OpenTTD sorts the building by. Returns the sprites to cut, by atlas name:
+ * the sprite number, then /p and the recolour sprite if recoloured.
+ */
+function readHouses() {
+  const ottd = (f: string) => readFileSync(join(openttd, f), 'utf8');
+  const ids = new Map<string, number>();
+  for (const m of ottd('src/table/sprites.h').matchAll(/static const (?:SpriteID|PaletteID)\s+(\w+)\s*=\s*(0x[0-9A-Fa-f]+|\d+)\s*;/g)) ids.set(m[1], Number(m[2]));
+  const value = (v: string) => (/^(0x[0-9A-Fa-f]+|\d+)$/.test(v) ? Number(v) : v === 'PAL_NONE' ? 0 : ids.get(v) ?? fail(`unknown sprite ${v}`));
+  const land = ottd('src/table/town_land.h');
+  const tiles = [...land.matchAll(/^\s*M\(([^)]*)\)/gm)].map((m) => m[1].split(',').map((v) => v.trim()));
+  const specs = [...land.matchAll(/MS\(([^;]*?)\),\s*\/\/\s*([0-9A-F]{2})/g)];
+  if (tiles.length !== specs.length * 16) fail(`found ${tiles.length} house tiles for ${specs.length} houses`);
+  const strings = new Map([...ottd('src/lang/english.txt').matchAll(/^(STR_\w+)\s*:(.*)$/gm)].map((m) => [m[1], m[2].trim()]));
+  const wanted = new Map<string, [Def, Map<number, number>]>();
+  const use = (s: string, p: string): string | null => {
+    const n = value(s), pal = value(p);
+    if (!n) return null;
+    const name = pal ? `${n}/p${pal}` : String(n);
+    defs.set(name, [sprite(n), pal ? palette(pal) : new Map()]);
+    return name;
+  };
+  const defs = new Map<string, [Def, Map<number, number>]>();
+  const tile = (t: string[]) => ({ ground: use(t[0], t[1]), building: use(t[2], t[3]), box: t.slice(4, 9).map(Number) });
+  const out = [];
+  for (const [n, m] of specs.entries()) {
+    const zones = (m[1].match(/HouseZones\(\{([^}]*)\}/)?.[1] ?? '').match(/HouseZone::\w+/g)?.map((z) => z.slice(11)) ?? [];
+    const name = strings.get(m[1].match(/(STR_TOWN_BUILDING_NAME_\w+)/)![1]) ?? '';
+    if (!m[1].includes('BuildingFlag::Size1x1') || zones.includes('ClimateToyland') || /statue|fountain|park/i.test(name)) continue;
+    const built = [0, 1, 2, 3].map((c) => tile(tiles[n * 16 + c * 4 + 3]));
+    out.push({
+      id: n,
+      name,
+      zones,
+      // Two of its colours at most, to keep the atlas small.
+      built: built.filter((b, k) => built.findIndex((o) => o.ground === b.ground && o.building === b.building) === k).slice(0, 2),
+      site: tile(tiles[n * 16]),
+    });
+  }
+  for (const h of out) for (const t of [...h.built, h.site]) for (const n of [t.ground, t.building]) if (n) wanted.set(n, defs.get(n)!);
+  writeFileSync(join(OUT, 'houses.json'), `[\n${out.map((h) => JSON.stringify(h)).join(',\n')}\n]\n`);
+  return [...wanted].map(([name, [def, remap]]) => [name, def, remap] as const);
+}
 
 /** OpenGFX's simple sprite definitions in a pnml file: number -> definition. */
 function readPnml(file: string): Map<number, Def> {
@@ -390,9 +619,9 @@ function fail(message: string): never {
   throw new Error(message);
 }
 
-// Shelf-pack into a fixed-width atlas, tallest first, with 1px gaps.
+// Shelf-pack into a fixed-width atlas, tallest first, with 1px gaps. A sprite wanted twice is packed once.
 const ATLAS_W = 512;
-const order = [...sprites].sort((a, b) => b.h - a.h || b.w - a.w);
+const order = [...new Map(sprites.map((s) => [s.name, s])).values()].sort((a, b) => b.h - a.h || b.w - a.w);
 const pos = new Map<string, [number, number]>();
 let cx = 0, cy = 0, shelf = 0;
 for (const s of order) {
@@ -408,14 +637,38 @@ for (const s of order) {
 const ATLAS_H = cy + shelf;
 const atlas = new Uint8Array(ATLAS_W * ATLAS_H * 4);
 const frames: Record<string, number[]> = {};
-for (const s of sprites) {
+for (const s of order) {
   const [x, y] = pos.get(s.name)!;
   for (let j = 0; j < s.h; j++) atlas.set(s.rgba.subarray(j * s.w * 4, (j + 1) * s.w * 4), ((y + j) * ATLAS_W + x) * 4);
   frames[s.name] = [x, y, s.w, s.h, s.ox, s.oy];
 }
 
 mkdirSync(OUT, { recursive: true });
-writeFileSync(join(OUT, 'sprites.png'), encode({ width: ATLAS_W, height: ATLAS_H, data: atlas, depth: 8, channels: 4 }));
+writeFileSync(join(OUT, 'sprites.png'), encodeIndexed(ATLAS_W, ATLAS_H, atlas));
+
+/**
+ * The atlas as a palette image: every colour in it comes from OpenTTD's
+ * palette, so there are at most 256, which makes the file far smaller than
+ * full colour. Transparent is the first entry, as tRNS lists them in order.
+ */
+function encodeIndexed(width: number, height: number, rgba: Uint8Array) {
+  const index = new Map<number, number>([[0, 0]]);
+  const palette: number[][] = [[0, 0, 0, 0]];
+  const data = new Uint8Array(width * height);
+  for (let k = 0; k < width * height; k++) {
+    const a = rgba[k * 4 + 3];
+    const key = a ? ((rgba[k * 4] << 16) | (rgba[k * 4 + 1] << 8) | rgba[k * 4 + 2]) + 1 : 0;
+    let n = index.get(key);
+    if (n === undefined) {
+      n = palette.length;
+      index.set(key, n);
+      palette.push([rgba[k * 4], rgba[k * 4 + 1], rgba[k * 4 + 2], 255]);
+    }
+    data[k] = n;
+  }
+  if (palette.length > 256) return encode({ width, height, data: rgba, depth: 8, channels: 4 });
+  return encode({ width, height, data, depth: 8, channels: 1, palette });
+}
 writeFileSync(join(OUT, 'sprites.json'), JSON.stringify({ size: [ATLAS_W, ATLAS_H], frames }, null, 0).replace(/\],/g, '],\n') + '\n');
 copyFileSync(join(src, 'LICENSE'), join(OUT, 'LICENSE'));
 
@@ -468,10 +721,19 @@ piece of its middle), with its recolouring, as OpenTTD's
 lengths, price and speed from OpenTTD's \`_orig_bridge\` table and English
 strings.
 
+## Houses
+
+\`houses.json\` lists OpenTTD's houses that fit on one tile, outside Toyland,
+as OpenTTD's \`src/table/town_land.h\` defines them: each house's name, the
+climates and town zones it is built in, and the OpenGFX sprites for its ground
+and building, finished and while being built, with the box OpenTTD sorts the
+building by. The snow, desert, farmland and fence sprites, and the sub-arctic
+and sub-tropical replacements, are OpenGFX's too.
+
 ${credits.replace(/^## 6.0 Credits/, '## OpenGFX credits')}`,
 );
 
 mkdirSync(PUBLIC, { recursive: true });
 for (const f of ['LICENSE', 'README.md']) copyFileSync(join(OUT, f), join(PUBLIC, f));
 
-console.log(`${sprites.length} sprites -> ${ATLAS_W}x${ATLAS_H} atlas in ${OUT}`);
+console.log(`${order.length} sprites -> ${ATLAS_W}x${ATLAS_H} atlas in ${OUT}`);

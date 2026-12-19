@@ -61,8 +61,10 @@ export const MID: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0,
 export const PIECES: readonly (readonly [Dir, Dir])[] = [[N, S], [E, W], [N, E], [E, S], [S, W], [W, N]];
 
 export const PIECE_COST = 100;
-/** Clearing a wooded tile, once per tile. */
+/** Clearing a wooded tile (trees or cacti), once per tile. */
 export const TREE_COST = 50;
+/** Clearing a tile of farmland, once per tile. */
+export const FIELD_COST = 100;
 /** A tile whose track needs a foundation, once per tile. */
 export const FOUNDATION_COST = 50;
 /** Moving one corner of land one step up or down. */
@@ -89,7 +91,13 @@ export type Vec = readonly [number, number];
 export type Point = [number, number];
 /** A point in tiles, with its height in height steps. */
 export type Point3 = [number, number, number];
-export type Terrain = '.' | 'T' | '~' | 'H';
+/** A tile's terrain: see parseLevel for the legend. */
+export type Terrain = '.' | ',' | 'T' | 'Y' | 'F' | '~' | 'H' | '#';
+/**
+ * OpenTTD's climates: temperate; arctic (sub-arctic), where the land above
+ * the snow line is under snow; and tropic (sub-tropical), with desert.
+ */
+export type Climate = 'temperate' | 'arctic' | 'tropic';
 
 /** Where a line crosses the edge of the map: the boundary edge `dir` of tile (x, y). */
 export interface Gate {
@@ -120,6 +128,10 @@ export interface LevelDef {
    */
   gateHeights?: Record<string, number>;
   budget?: number;
+  /** OpenTTD's climate: temperate if left out. */
+  climate?: Climate;
+  /** In the arctic, the snow line, in height steps: see snowDensity. 3 if left out. */
+  snowLine?: number;
 }
 
 export interface Level {
@@ -128,6 +140,9 @@ export interface Level {
   w: number;
   h: number;
   terrain: Terrain[];
+  climate: Climate;
+  /** The snow line, in the arctic. */
+  snowLine: number;
   /** The ground as the level starts. */
   heights: Heights;
   gates: Gate[];
@@ -189,15 +204,41 @@ export const turnOk = (v1: Vec, v2: Vec) => v1[0] * v2[0] + v1[1] * v2[1] > 0;
 const outward = (d: Dir): Vec => [DX[d] * 2, DY[d] * 2];
 
 export const inBounds = (lvl: Level, x: number, y: number) => x >= 0 && y >= 0 && x < lvl.w && y < lvl.h;
-export const buildable = (lvl: Level, i: number) => lvl.terrain[i] === '.' || lvl.terrain[i] === 'T';
+export const buildable = (lvl: Level, i: number) => '.,TYF'.includes(lvl.terrain[i]);
+/** A house or a city building: nothing can be built on it or over it. */
+export const isBuilding = (t: Terrain) => t === 'H' || t === '#';
+/** What clearing tile i to lay track costs: trees, cacti and farmland. */
+export const clearCost = (lvl: Level, i: number) => {
+  const t = lvl.terrain[i];
+  return t === 'T' || t === 'Y' ? TREE_COST : t === 'F' ? FIELD_COST : 0;
+};
+/**
+ * In the tropics, whether tile i is desert, as OpenTTD's tropic zones: open
+ * land (.) and cacti (Y). Everything else is the normal zone: grass (,),
+ * rainforest trees (T), farmland, towns and water.
+ */
+export const isDesert = (lvl: Level, i: number) => lvl.climate === 'tropic' && (lvl.terrain[i] === '.' || lvl.terrain[i] === 'Y');
+/**
+ * OpenTTD's snow on clear land and trees in the arctic (TileLoopClearAlps):
+ * none below one step under the snow line (-1), then a quarter (0) to all
+ * (3) of the ground, by the height of the tile's lowest corner.
+ */
+export function snowDensity(lvl: Level, z: number): number {
+  if (lvl.climate !== 'arctic') return -1;
+  const k = z - lvl.snowLine + 1;
+  return k < 0 ? -1 : Math.min(k, 3);
+}
 
 // ---------------------------------------------------------------------------
 // Levels
 
 /**
  * Level map legend, inside the border:
- *   .  grass        T  trees (costs extra to clear)
- *   ~  water        H  house (cannot build)
+ *   .  open land: grass, snow above the snow line, desert in the tropics
+ *   ,  grass (in the tropics, the land that isn't desert)
+ *   T  trees (cost extra to clear)     Y  cacti, in the desert (as trees)
+ *   F  farmland (costs more to clear)  ~  water
+ *   H  house                           #  city building (neither can be built on)
  * On the border, a-e mark where trains of a colour come in, A-E where they leave.
  */
 export function parseLevel(def: LevelDef): Level {
@@ -214,7 +255,8 @@ export function parseLevel(def: LevelDef): Level {
       const ch = rows[r][c];
       const border = r === 0 || c === 0 || r === h + 1 || c === w + 1;
       if (!border) {
-        if (!'.T~H'.includes(ch)) throw new Error(`Level ${def.name}: unknown tile '${ch}'`);
+        if (!'.,TYF~H#'.includes(ch)) throw new Error(`Level ${def.name}: unknown tile '${ch}'`);
+        if (ch === 'Y' && def.climate !== 'tropic') throw new Error(`Level ${def.name}: cacti grow in the tropics only`);
         terrain.push(ch as Terrain);
         continue;
       }
@@ -251,7 +293,9 @@ export function parseLevel(def: LevelDef): Level {
     }
     pairs[c] = { entry, exit };
   }
-  return { name: def.name, hint: def.hint ?? '', w, h, terrain, heights, gates, gateAt, colors, pairs, budget: def.budget };
+  const climate = def.climate ?? 'temperate';
+  if (def.snowLine !== undefined && climate !== 'arctic') throw new Error(`Level ${def.name}: a snow line is for the arctic`);
+  return { name: def.name, hint: def.hint ?? '', w, h, terrain, climate, snowLine: def.snowLine ?? 3, heights, gates, gateAt, colors, pairs, budget: def.budget };
 }
 
 /** Things that make a level unfair or broken before any track is laid. */
@@ -269,7 +313,7 @@ export function levelProblems(lvl: Level): string[] {
   for (let y = 0; y < lvl.h; y++) {
     for (let x = 0; x < lvl.w; x++) {
       const t = lvl.terrain[y * lvl.w + x];
-      if ((t === '~' || t === 'H') && tileSlope(lvl.heights, lvl.w, x, y).s) out.push(`${t === '~' ? 'water' : 'house'} at ${x},${y} is not flat`);
+      if ((t === '~' || isBuilding(t)) && tileSlope(lvl.heights, lvl.w, x, y).s) out.push(`${t === '~' ? 'water' : 'house'} at ${x},${y} is not flat`);
     }
   }
   for (const g of lvl.gates) {
@@ -362,7 +406,7 @@ export function tunnelProblem(lvl: Level, s: State, i: number): string | null {
   const t = tunnelFrom(lvl, s.heights, i);
   if (typeof t === 'string') return t;
   for (const end of [t.a, t.b]) {
-    if (lvl.terrain[end] === 'H') return 'A house is in the way.';
+    if (isBuilding(lvl.terrain[end])) return 'A building is in the way.';
     if (lvl.terrain[end] === '~') return 'Can’t build on water.';
     if (s.tracks[end]) return end === i ? 'Clear the tile first.' : 'Clear the tile at the other end first.';
   }
@@ -457,7 +501,8 @@ export function bridgeHead(lvl: { w: number }, H: Heights, i: number, d: Dir): B
  * tiles i and j, or why there can't be one there. It costs BRIDGE_TILE_COST
  * for each of its tiles, heads included, and on each tile between the heads
  * BRIDGE_DEPTH_COST for each step the deck is above the lowest corner of the
- * land there and BRIDGE_WATER_COST more if that tile is water.
+ * land there and BRIDGE_WATER_COST more if that tile is water. A head on
+ * farmland clears it at FIELD_COST; farmland under the deck stays.
  */
 export function bridgeShape(lvl: Level, H: Heights, i: number, j: number): Bridge | string {
   if (i === j) return 'Can’t start and end in the same spot.';
@@ -474,6 +519,7 @@ export function bridgeShape(lvl: Level, H: Heights, i: number, j: number): Bridg
   if (!ha || !hb) return 'Land sloped in wrong direction.';
   const tiles = Array.from({ length: length + 2 }, (_, k) => (ay + DY[dir] * k) * lvl.w + ax + DX[dir] * k);
   let cost = tiles.length * BRIDGE_TILE_COST;
+  for (const end of [a, b]) if (lvl.terrain[end] === 'F') cost += FIELD_COST;
   for (const k of tiles.slice(1, -1)) {
     const x = k % lvl.w, y = Math.floor(k / lvl.w);
     if (Math.max(...tileCorners(H, lvl.w, x, y)) > za) return 'Bridge is too low for the terrain.';
@@ -506,7 +552,7 @@ export const bridgeOver = (bridges: readonly Bridge[], i: number) => bridges.fin
  */
 export function bridgeProblem(lvl: Level, s: State, br: Bridge, others: readonly Bridge[], built = false): string | null {
   for (const end of [br.a, br.b]) {
-    if (lvl.terrain[end] === 'H') return 'A house is in the way.';
+    if (isBuilding(lvl.terrain[end])) return 'A building is in the way.';
     if (lvl.terrain[end] === '~') return 'Can’t build on water.';
     if (built ? s.tracks[end] !== bridgeMask(br.dir) : s.tracks[end]) return end === br.a ? 'Clear the tile first.' : 'Clear the tile at the other end first.';
   }
@@ -517,7 +563,7 @@ export function bridgeProblem(lvl: Level, s: State, br: Bridge, others: readonly
   }
   for (const k of br.tiles.slice(1, -1)) {
     if (bridgeOver(others, k)) return 'Must demolish bridge first.';
-    if (lvl.terrain[k] === 'H') return 'A house is in the way.';
+    if (isBuilding(lvl.terrain[k])) return 'A building is in the way.';
     const head = others.find((o) => o.a === k || o.b === k);
     if (head && (axis(head.dir) === axis(br.dir) || br.z <= head.z)) return 'Must demolish bridge first.';
   }
@@ -550,7 +596,7 @@ export function buildProblem(lvl: Level, s: State, i: number, p: number): string
   if (isBridge(s.tracks[i])) return 'A bridge ramp is in the way.';
   const t = lvl.terrain[i];
   if (t === '~') return 'Can’t build on water.';
-  if (t === 'H') return 'A house is in the way.';
+  if (isBuilding(t)) return 'A building is in the way.';
   if (tileFoundation(lvl, s.heights, i, s.tracks[i] | (1 << p)) === F_INVALID) return 'Can’t build this piece on that slope.';
   return null;
 }
@@ -563,7 +609,7 @@ export function terraform(lvl: Level, s: State, cx: number, cy: number, dir: 1 |
   const bridges = bridgesOf(lvl, s);
   for (const i of r.tiles) {
     const t = lvl.terrain[i];
-    if (t === 'H') return 'A house is in the way.';
+    if (isBuilding(t)) return 'A building is in the way.';
     if (t === '~') return 'Water is in the way.';
     if (isTunnel(s.tracks[i])) return 'Take up the tunnel first.';
     const x = i % lvl.w, y = Math.floor(i / lvl.w);
@@ -592,7 +638,8 @@ export function terraform(lvl: Level, s: State, cx: number, cy: number, dir: 1 |
 
 export interface CostBreakdown {
   track: number;
-  trees: number;
+  /** Clearing trees, cacti and farmland. */
+  clearing: number;
   foundations: number;
   terraform: number;
   tunnels: number;
@@ -601,16 +648,16 @@ export interface CostBreakdown {
 }
 
 export function costOf(lvl: Level, s: State): CostBreakdown {
-  let track = 0, trees = 0, foundations = 0, terraform = 0;
+  let track = 0, clearing = 0, foundations = 0, terraform = 0;
   const all = tunnelsOf(lvl, s);
   let tunnels = all.reduce((sum, t) => sum + t.tiles.length * TUNNEL_COST, 0);
   if (!tunnelsOk(lvl, s, all)) tunnels = Infinity;
   const spans = bridgesOf(lvl, s);
   let bridges = spans.reduce((sum, b) => sum + b.cost, 0);
   if (!bridgesOk(lvl, s, spans)) bridges = Infinity;
-  // Trees are cleared, once, wherever track is laid; a bridge clears its own tiles, which its price covers.
+  // Trees and farmland are cleared, once, wherever track is laid; a bridge clears its own tiles, which its price covers.
   const bridged = new Set(spans.flatMap((b) => b.tiles));
-  for (let i = 0; i < s.tracks.length; i++) if (s.tracks[i] && !bridged.has(i) && lvl.terrain[i] === 'T') trees += TREE_COST;
+  for (let i = 0; i < s.tracks.length; i++) if (s.tracks[i] && !bridged.has(i)) clearing += clearCost(lvl, i);
   for (let i = 0; i < s.tracks.length; i++) {
     const m = s.tracks[i];
     if (!m || isLinkEnd(m)) continue;
@@ -620,7 +667,7 @@ export function costOf(lvl: Level, s: State): CostBreakdown {
     else if (f !== F_NONE) foundations += FOUNDATION_COST;
   }
   for (let i = 0; i < s.heights.length; i++) terraform += Math.abs(s.heights[i] - lvl.heights[i]) * TERRAFORM_COST;
-  return { track, trees, foundations, terraform, tunnels, bridges, total: track + trees + foundations + terraform + tunnels + bridges };
+  return { track, clearing, foundations, terraform, tunnels, bridges, total: track + clearing + foundations + terraform + tunnels + bridges };
 }
 
 // ---------------------------------------------------------------------------
@@ -1016,7 +1063,7 @@ function route(lvl: Level, color: string, built: Built, edgeCost: (eid: number) 
       const free = (k: number) => !base[k] || base[k] === mask;
       const extra = edgeCost(edgeId(lvl, j % lvl.w, Math.floor(j / lvl.w), out));
       if (free(i) && free(j) && extra < Infinity && turnOk(v, outward(out)) && !others.some((u) => u.a !== t.a && tunnelsClash(t, u))) {
-        const trees = [i, j].filter((k) => lvl.terrain[k] === 'T' && !base[k]).length * TREE_COST;
+        const trees = [i, j].reduce((sum, k) => sum + (base[k] ? 0 : clearCost(lvl, k)), 0);
         const step: SolverStep = { x, y, entry: ent, exit: out, link: t, p: straightPiece(t.dir), prev: node.step };
         const c = cost + t.tiles.length * TUNNEL_COST + trees + extra;
         const jx = j % lvl.w, jy = Math.floor(j / lvl.w), nx = jx + DX[out], ny = jy + DY[out];
@@ -1040,8 +1087,8 @@ function route(lvl: Level, color: string, built: Built, edgeCost: (eid: number) 
     }
     if (isLinkEnd(base[i])) continue;
     const before = base[i] ? tileFoundation(lvl, lvl.heights, i, base[i]) : F_NONE;
-    // A bridge over this tile has cleared its trees already.
-    const wooded = lvl.terrain[i] === 'T' && !base[i] && !built.bridges.some((u) => u.tiles.includes(i));
+    // A bridge over this tile has cleared it already.
+    const clear = base[i] || built.bridges.some((u) => u.tiles.includes(i)) ? 0 : clearCost(lvl, i);
     for (let ex = 0 as Dir; ex < 4; ex++) {
       if (ex === ent) continue;
       const nv = pieceVec(ent, ex);
@@ -1051,7 +1098,7 @@ function route(lvl: Level, color: string, built: Built, edgeCost: (eid: number) 
       if (f === F_INVALID) continue;
       const extra = edgeCost(edgeId(lvl, x, y, ex));
       if (extra === Infinity) continue;
-      const c = PIECE_COST + (wooded ? TREE_COST : 0) + (f !== F_NONE && before === F_NONE ? FOUNDATION_COST : 0) + extra;
+      const c = PIECE_COST + clear + (f !== F_NONE && before === F_NONE ? FOUNDATION_COST : 0) + extra;
       const step: SolverStep = { x, y, entry: ent, exit: ex, p, prev: node.step };
       const nx = x + DX[ex], ny = y + DY[ex];
       if (inBounds(lvl, nx, ny)) {

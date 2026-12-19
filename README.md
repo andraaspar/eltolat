@@ -1,7 +1,7 @@
 # Eltolat — rail puzzle
 
 A tiny isometric puzzle game loosely inspired by OpenTTD's train tracks, drawn with
-[OpenGFX](https://github.com/OpenTTD/OpenGFX) sprites. On an 8×8 map of hills,
+[OpenGFX](https://github.com/OpenTTD/OpenGFX) sprites. On a small map of hills, fields, towns and rivers,
 lay track so that trains coming in at each entry on the edge of the map can run
 through to the exit of the same colour, within the budget. No depots, no buying
 trains: once a line is connected, trains start running on it, coming in from
@@ -57,9 +57,21 @@ beyond the map and leaving again.
   tunnels at that height and the trains in them; go back up (↑) brings it back.
   Tunnels can be taken up from the cut view too. Bridges above the cut are
   hidden with the land.
+- Levels come in OpenTTD's three climates. In the temperate one the land is
+  grass. In the sub-arctic one land above the level's snow line is snowy, the
+  more so the higher it is, and so is track on it. In the sub-tropical one bare
+  land is desert, with cacti on it, and grass and rainforest grow only where
+  the level says so. The climate only changes the look: snow and sand play like
+  grass.
+- Farmland (fields with hedges round them) can be built on, but clearing it
+  costs extra. A bridge head on farmland clears it; fields under a bridge's
+  deck stay.
+- Houses and dense city buildings can't be built on, terraformed or bridged
+  over. Track has to thread through the streets between them, or go under them
+  in a tunnel.
 - Pinch or scroll to zoom the map, drag to move it.
-- The tree and house buttons (keys T and B) cut trees down to stumps and houses
-  down to their foundations, to see the track behind them; tap again to bring
+- The tree and house buttons (keys T and B) cut trees and cacti down to stumps
+  and houses and city buildings down to their foundations, to see the track behind them; tap again to bring
   them back.
 - Track that trains run on has a dashed line down the middle in the colour of
   their line. Where lines of different colours join, the dashes take each
@@ -84,11 +96,12 @@ beyond the map and leaving again.
   red and the train brakes and waits in front of it. Crossings closer together
   than a train's length are reserved together, so trains never lock each
   other out.
-- Each piece costs $100, plus $50 per wooded tile, $50 per tile on a foundation,
+- Each piece costs $100, plus $50 per tile of trees or cacti and $100 per tile
+  of farmland cleared, $50 per tile on a foundation,
   $50 per step a corner of land is moved, and $150 per tile of tunnel, both
   entrances included. A bridge costs $200 for each of its tiles, its heads
   included, with no base price: their track and foundations and clearing the
-  trees under it are included. On each tile between the heads it costs $50
+  trees under it are included, but each head on farmland costs $100 more. On each tile between the heads it costs $50
   more for each step the deck is above the lowest corner of the land there,
   and $100 more if that tile is water. The budget is the cost of the solver's own solution,
   which never terraforms, so it can sometimes be beaten.
@@ -115,8 +128,8 @@ npm run build-sprites -- <OpenGFX checkout> <OpenTTD checkout>  # rebuild the sp
 
 ## Graphics
 
-The terrain, bare land, foundation, track, tunnel, bridge, house, tree and
-train sprites come from
+The terrain, bare land, snow, desert, farmland, fence, foundation, track,
+tunnel, bridge, house, tree and train sprites come from
 [OpenGFX](https://github.com/OpenTTD/OpenGFX), the free base graphics set for
 OpenTTD, © the OpenGFX team, under the GNU GPL version 2 (see
 `src/assets/opengfx/`). The signals come from OpenTTD's own base graphics
@@ -124,7 +137,17 @@ OpenTTD, © the OpenGFX team, under the GNU GPL version 2 (see
 [OpenTTD](https://github.com/OpenTTD/OpenTTD), also GPL version 2). Which
 bridge sprites make up each of OpenTTD's types of bridge, which the game picks its looks from, how they are recoloured and where
 they are drawn follows OpenTTD's source (`src/table/bridge_land.h`,
-`src/tunnelbridge_cmd.cpp`). To rebuild the atlas:
+`src/tunnelbridge_cmd.cpp`). The sub-arctic and sub-tropical sprites are
+OpenGFX's climate replacements, matched to the sprites they replace by
+OpenTTD's `src/table/landscape_sprite.h`. How deep the snow lies, where desert
+thins at its edge, which fields and fences farmland shows, and how track,
+tunnels and bridge heads look in snow or sand follow OpenTTD's
+`src/clear_cmd.cpp`, `src/rail_cmd.cpp` and `src/tunnelbridge_cmd.cpp`. The
+houses, their ground and their bounding boxes, and which ones a town or a
+city centre builds in each climate, come from OpenTTD's
+`src/table/town_land.h`, written to `src/assets/opengfx/houses.json`. OpenGFX leaves palette entries 1–9 as
+placeholders, so the atlas draws them in OpenTTD's own greys, as the game
+does. The atlas is a palette PNG. To rebuild it:
 
 ```sh
 git clone --depth 1 https://github.com/OpenTTD/OpenGFX.git ../OpenGFX

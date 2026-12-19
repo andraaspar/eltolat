@@ -8,6 +8,10 @@
 import {
   bridgeFoundation,
   COLORS,
+  isBuilding,
+  isDesert,
+  snowDensity,
+  type Climate,
   DX,
   DY,
   edgeZ,
@@ -47,6 +51,7 @@ import {
   isNonContinuous,
   isSpecialRailFoundation,
   isSteep,
+  isThreeCornersRaised,
   maskToBits,
   oppositeCorner,
   railFoundation,
@@ -73,6 +78,7 @@ import { CAR, CARS, pathAt, type SignalView, type TrainView } from './game/traff
 import atlasUrl from './assets/opengfx/sprites.png';
 import atlasData from './assets/opengfx/sprites.json';
 import bridgeData from './assets/opengfx/bridges.json';
+import houseData from './assets/opengfx/houses.json';
 
 /** A rail direction as it looks on screen. */
 export type Heading = '-' | '\\' | '|' | '/';
@@ -316,8 +322,207 @@ const HOUSES: { built: [number, number]; site: [number, number | null] }[] = [
   { built: [1517, 1518], site: [1513, 1514] },
 ];
 const houseAt = (i: number) => HOUSES[Math.floor(hash(i, 1) * HOUSES.length)];
+
+/** One of OpenTTD's houses that fits on a tile (see tools/build-sprites.ts), from houses.json. */
+interface HouseTile {
+  ground: string | null;
+  building: string | null;
+  /** OpenTTD's bounding box: x and y offset, x, y and z size, in its units (16 to a tile, 8 to a height step). */
+  box: number[];
+}
+interface HouseSpec {
+  id: number;
+  name: string;
+  zones: string[];
+  /** Finished, in one or two colours. */
+  built: HouseTile[];
+  /** The first stage of building it. */
+  site: HouseTile;
+}
+const HOUSE_SPECS = houseData as HouseSpec[];
+/**
+ * The houses a tile may have, as OpenTTD's town zones and climates pick them:
+ * for a house (H), those on the edge of town; for a city building (#), those
+ * in its centre, leaving out the towers, which would hide whole streets. In
+ * the arctic, above or below the snow line.
+ */
+function houseChoices(climate: Climate, city: boolean, aboveSnow: boolean): HouseSpec[] {
+  const zone = climate === 'temperate' ? 'ClimateTemperate' : climate === 'tropic' ? 'ClimateSubtropic' : aboveSnow ? 'ClimateSubarcticAboveSnow' : 'ClimateSubarcticBelowSnow';
+  return HOUSE_SPECS.filter(
+    (h) =>
+      h.zones.includes(zone) &&
+      (city
+        ? h.zones.includes('TownCentre') && !/house|church/i.test(h.name) && h.built[0].box[4] <= 64
+        : (h.zones.includes('TownEdge') || h.zones.includes('TownOutskirt')) && !/office/i.test(h.name)),
+  );
+}
+/** The house standing on tile i, finished and as it is first built, or null for temperate houses, which keep HOUSES. */
+function houseSpecAt(lvl: Level, H: Heights, i: number): { built: HouseTile; site: HouseTile } | null {
+  const city = lvl.terrain[i] === '#';
+  if (lvl.climate === 'temperate' && !city) return null;
+  const x = i % lvl.w, y = Math.floor(i / lvl.w);
+  // OpenTTD: above the snow line when the highest corner is.
+  const above = Math.max(...tileCorners(H, lvl.w, x, y)) > lvl.snowLine;
+  const list = houseChoices(lvl.climate, city, above);
+  const h = list[Math.floor(hash(i, 1) * list.length)];
+  return { built: h.built[Math.floor(hash(i, 2) * h.built.length)], site: h.site };
+}
+
+/** The climate's own version of sprite n, where it has one. */
+function climateSprite(climate: Climate, n: number): string | number {
+  if (climate === 'temperate') return n;
+  const name = `${n}/${climate}`;
+  return FRAMES[name] ? name : n;
+}
+
+/** How the ground of a tile looks: its climate, and whether it is under snow (in the arctic) or desert (in the tropics), as OpenTTD's snow/desert ground. */
+interface Look {
+  climate: Climate;
+  snow: boolean;
+}
+const TEMPERATE: Look = { climate: 'temperate', snow: false };
+
+/** Rail sprite n (1005..1036, the rails and the rail on grass) as it looks on this ground. */
+function railSprite(look: Look, n: number): string | number {
+  // OpenTTD's snow_offset: rail on snow, which the tropics have as rail on desert.
+  if (look.snow && n >= 1011) n += 26;
+  if (look.climate === 'arctic' && n >= 1037) return n;
+  return climateSprite(look.climate, n);
+}
+
+/** A foundation sprite, by number or extra name, in the climate's colours. */
+function foundationSprite(look: Look, name: string | number): string | number {
+  if (typeof name === 'number') return climateSprite(look.climate, name);
+  return look.climate !== 'temperate' && FRAMES[`${name}/${look.climate}`] ? `${name}/${look.climate}` : name;
+}
+
+/** Plain ground on slope s: grass, or snow or desert. */
+function plainGround(look: Look, s: number): string | number {
+  const off = slopeSprite(s);
+  if (!look.snow) return climateSprite(look.climate, GRASS + off);
+  return look.climate === 'tropic' ? `${SNOW_DESERT + 3 * 19 + off}/tropic` : SNOW_DESERT + 3 * 19 + off;
+}
+
+/** OpenTTD's _clear_land_sprites_snow_desert: 1/4 to 4/4 snow, or in the tropics desert, on every slope. */
+const SNOW_DESERT = 4493;
+
+const deserts = new WeakMap<Level, Uint8Array>();
+/**
+ * OpenTTD's desert density (TileLoopClearDesert) for each tile: 0 off the
+ * desert, 1 (half desert) on desert next to land that isn't, 3 (all desert)
+ * elsewhere in it.
+ */
+function desertDensity(lvl: Level, i: number): number {
+  let d = deserts.get(lvl);
+  if (!d) {
+    d = new Uint8Array(lvl.w * lvl.h);
+    for (let k = 0; k < d.length; k++) {
+      if (!isDesert(lvl, k)) continue;
+      const x = k % lvl.w, y = Math.floor(k / lvl.w);
+      let edge = false;
+      for (let e = 0 as Dir; e < 4; e++) {
+        const nx = x + DX[e], ny = y + DY[e];
+        if (nx >= 0 && ny >= 0 && nx < lvl.w && ny < lvl.h && !isDesert(lvl, ny * lvl.w + nx)) edge = true;
+      }
+      d[k] = edge ? 1 : 3;
+    }
+    deserts.set(lvl, d);
+  }
+  return d[i];
+}
+
+/** The ground of a tile with nothing on it: grass, snow by its height, desert, or farmland (handled by the caller). */
+function clearGround(lvl: Level, i: number, s: number, z: number): string | number {
+  const off = slopeSprite(s);
+  const desert = desertDensity(lvl, i);
+  if (desert) return `${SNOW_DESERT + (desert === 1 ? 0 : 3) * 19 + off}/tropic`;
+  const snow = snowDensity(lvl, z);
+  if (snow >= 0) return SNOW_DESERT + snow * 19 + off;
+  return climateSprite(lvl.climate, GRASS + off);
+}
+
+/**
+ * OpenTTD's rail ground (TileLoop_Track): in the arctic, snow when the
+ * lowest part of the highest track is above the snow line; in the tropics,
+ * desert in the desert.
+ */
+function railLook(lvl: Level, i: number, s: number, z: number, bits: number): Look {
+  if (lvl.climate === 'tropic') return { climate: 'tropic', snow: isDesert(lvl, i) };
+  if (lvl.climate !== 'arctic') return TEMPERATE;
+  const f = railFoundation(s, bits);
+  if (f === F_NONE) {
+    if (isThreeCornersRaised(s)) z++;
+  } else if (f === F_INCLINED_X || f === F_INCLINED_Y) {
+    if (isSteep(s)) z++;
+  } else if (f === F_STEEP_LOWER) {
+    z++;
+  } else {
+    if (isSteep(s)) z++;
+    z++;
+  }
+  return { climate: 'arctic', snow: z > lvl.snowLine };
+}
+
+/** OpenTTD's snow or desert under a tunnel entrance or bridge head: above the snow line by its lowest corner, or in the desert. */
+function linkLook(lvl: Level, i: number, z: number): Look {
+  return { climate: lvl.climate, snow: lvl.climate === 'arctic' ? z > lvl.snowLine : isDesert(lvl, i) };
+}
+
+/** Full-grown trees: temperate, arctic (with their snowy versions, 56 sprites on), tropical rainforest, and cacti. */
+const ARCTIC_TREES = [1712, 1719, 1726, 1733, 1740, 1747, 1754, 1761];
+const RAINFOREST_TREES = [1824, 1831, 1838, 1845, 1866, 1873, 1880, 1887, 1894, 1901, 1908, 1929];
+const CACTI = [1915, 1922];
+
+/** The kind of tree tile i grows, by hash k: OpenTTD's trees for the climate, snowy where the snow is deep enough (density 2 or more). */
+function treeAt(lvl: Level, i: number, k: number, z: number): number {
+  const pick = (list: number[]) => list[Math.floor(hash(i, k) * list.length)];
+  if (lvl.climate === 'arctic') return pick(ARCTIC_TREES) + (snowDensity(lvl, z) >= 2 ? 56 : 0);
+  if (lvl.climate === 'tropic') return pick(lvl.terrain[i] === 'Y' ? CACTI : RAINFOREST_TREES);
+  return pick(TREES);
+}
+
+/** Farm fields: some of OpenTTD's crops (_clear_land_sprites_farmland), + slope sprite offset. */
+const FIELDS = [4145, 4183, 4221, 4259, 4278];
+/** OpenTTD's _clear_land_fence_sprites: hedges and fences round fields, 6 sprites each (see FENCE_MOD). */
+const FENCES = [4090, 4096, 4102, 4108, 4114, 4120];
+/** OpenTTD's _fence_mod_by_tileh_sw, _se, _ne and _nw: which of a fence's sprites fits the slope, by game edge S, E, N and W. */
+const FENCE_MOD: Record<Dir, number[]> = {
+  2: [0, 2, 4, 0, 0, 2, 4, 0, 0, 2, 4, 0, 0, 2, 4, 0, 0, 2, 4, 0, 0, 2, 4, 4, 0, 2, 4, 2, 0, 2, 4],
+  1: [1, 1, 5, 5, 3, 3, 1, 1, 1, 1, 5, 5, 3, 3, 1, 1, 1, 1, 5, 5, 3, 3, 1, 5, 1, 1, 5, 5, 3, 3, 3],
+  0: [0, 0, 0, 0, 4, 4, 4, 4, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 2, 2, 2, 2, 0, 2, 4],
+  3: [1, 5, 1, 5, 1, 5, 1, 5, 3, 1, 3, 1, 3, 1, 3, 1, 1, 5, 1, 5, 1, 5, 1, 5, 3, 1, 3, 5, 3, 3, 3],
+};
+
+const farms = new WeakMap<Level, Int32Array>();
+/** Which field tile i belongs to: the lowest tile of the patch of farmland it is in, or -1. Each patch has one crop and one kind of hedge. */
+function farmAt(lvl: Level, i: number): number {
+  let f = farms.get(lvl);
+  if (!f) {
+    f = new Int32Array(lvl.w * lvl.h).fill(-1);
+    for (let k = 0; k < f.length; k++) {
+      if (lvl.terrain[k] !== 'F' || f[k] >= 0) continue;
+      const stack = [k];
+      f[k] = k;
+      while (stack.length) {
+        const j = stack.pop()!;
+        const x = j % lvl.w, y = Math.floor(j / lvl.w);
+        for (let e = 0 as Dir; e < 4; e++) {
+          const nx = x + DX[e], ny = y + DY[e], n = ny * lvl.w + nx;
+          if (nx < 0 || ny < 0 || nx >= lvl.w || ny >= lvl.h || lvl.terrain[n] !== 'F' || f[n] >= 0) continue;
+          f[n] = k;
+          stack.push(n);
+        }
+      }
+    }
+    farms.set(lvl, f);
+  }
+  return f[i];
+}
 /** Rail tunnel entrances: + direction into the tunnel * 2, then + 1 for the front part. */
 const TUNNEL_SPRITE = 2365;
+/** A tunnel entrance sprite, TUNNEL_SPRITE + k, on this ground: OpenTTD's snowy (or desert) ones are 32 on. */
+const tunnelSprite = (look: Look, k: number) =>
+  look.snow && look.climate === 'arctic' ? TUNNEL_SPRITE + 32 + k : climateSprite(look.climate, TUNNEL_SPRITE + (look.snow ? 32 : 0) + k);
 /** Flat rail recoloured for bare land, along each game direction. */
 const bareTrack = (d: Dir) => `${d === 0 || d === 2 ? 1012 : 1011}/bare`;
 
@@ -380,9 +585,9 @@ const edgeMid = (x: number, y: number, d: Dir): Point => [x + 0.5 + MID[d][0] / 
  * corner is at height z; (px, py) is its top corner at height 0. Returns the
  * slope and height on top of the foundation.
  */
-function drawFoundation(ctx: CanvasRenderingContext2D, px: number, py: number, f: number, s: number, z: number) {
+function drawFoundation(ctx: CanvasRenderingContext2D, px: number, py: number, f: number, s: number, z: number, look: Look) {
   if (f === F_NONE) return { s, z };
-  const at = (name: string | number, zz: number) => sprite(ctx, name, px, py - zz * Z);
+  const at = (name: string | number, zz: number) => sprite(ctx, foundationSprite(look, name), px, py - zz * Z);
   const a = applyFoundation(f, s);
   if (isSteep(s)) {
     if (!isNonContinuous(f)) at(FOUNDATION_BASE + (s & 15), z); // lower part
@@ -417,7 +622,7 @@ function clipHalftile(ctx: CanvasRenderingContext2D, x: number, y: number, c: Co
 }
 
 /** OpenTTD's DrawTrackBits: ground, foundation and rails of a tile with track. (px, py) is the tile's top corner at height 0. */
-function drawTrackTile(ctx: CanvasRenderingContext2D, px: number, py: number, s: number, z: number, bits: number) {
+function drawTrackTile(ctx: CanvasRenderingContext2D, px: number, py: number, s: number, z: number, bits: number, look: Look) {
   let f = railFoundation(s, bits);
   let hc = -1;
   if (isNonContinuous(f)) {
@@ -425,14 +630,15 @@ function drawTrackTile(ctx: CanvasRenderingContext2D, px: number, py: number, s:
     bits &= ~cornerToTrackBits(hc as Corner);
     f = f === F_STEEP_BOTH ? F_STEEP_LOWER : F_NONE;
   }
-  const top = drawFoundation(ctx, px, py, f, s, z);
+  const top = drawFoundation(ctx, px, py, f, s, z, look);
   const ty = py - top.z * Z;
-  if (!bits) sprite(ctx, GRASS + slopeSprite(top.s), px, ty);
-  else if (top.s !== SLOPE_FLAT) sprite(ctx, TRACK_Y_SPRITE + TRACK_SLOPED[top.s], px, ty);
-  else if (PLAIN_TRACK[bits]) sprite(ctx, PLAIN_TRACK[bits], px, ty);
+  const rail = (n: number, yy: number) => sprite(ctx, railSprite(look, n), px, yy);
+  if (!bits) sprite(ctx, plainGround(look, top.s), px, ty);
+  else if (top.s !== SLOPE_FLAT) rail(TRACK_Y_SPRITE + TRACK_SLOPED[top.s], ty);
+  else if (PLAIN_TRACK[bits]) rail(PLAIN_TRACK[bits], ty);
   else {
-    sprite(ctx, junctionGround(bits), px, ty);
-    for (const b of [TRACK_X, TRACK_Y, TRACK_UPPER, TRACK_LOWER, TRACK_LEFT, TRACK_RIGHT]) if (bits & b) sprite(ctx, OVERLAY[b], px, ty);
+    rail(junctionGround(bits), ty);
+    for (const b of [TRACK_X, TRACK_Y, TRACK_UPPER, TRACK_LOWER, TRACK_LEFT, TRACK_RIGHT]) if (bits & b) rail(OVERLAY[b], ty);
   }
   if (hc >= 0) {
     // The raised half: its own foundation, then the track on top.
@@ -440,14 +646,14 @@ function drawTrackTile(ctx: CanvasRenderingContext2D, px: number, py: number, s:
     let zz = top.z;
     if (isSteep(top.s)) {
       zz += 1;
-      sprite(ctx, `fh${c}`, px, py - zz * Z);
+      sprite(ctx, foundationSprite(look, `fh${c}`), px, py - zz * Z);
     } else {
-      sprite(ctx, `fh${c}`, px, ty);
+      sprite(ctx, foundationSprite(look, `fh${c}`), px, ty);
     }
     const hy = py - zz * Z;
     ctx.save();
     clipHalftile(ctx, px, hy, c);
-    sprite(ctx, TRACK_Y_SPRITE + TRACK_SLOPED[slopeWithThreeCorners(oppositeCorner(c))], px, hy);
+    rail(TRACK_Y_SPRITE + TRACK_SLOPED[slopeWithThreeCorners(oppositeCorner(c))], hy);
     ctx.restore();
   }
 }
@@ -505,7 +711,7 @@ function drawDashes(ctx: CanvasRenderingContext2D, L: Layout, a: Point3, b: Poin
 function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
   const { level: lvl, state, analysis, cut } = s;
   const { tracks, heights: H } = state;
-  const water = `${WATER}/${Math.floor(s.time * 2.5) % 5}`;
+  const water = `${WATER}${lvl.climate === 'temperate' ? '' : `/${lvl.climate}`}/${Math.floor(s.time * 2.5) % 5}`;
   const V = cutHeights(H, cut);
   // Tunnels at the height the land is cut down to, by tile.
   const shown = new Map<number, Tunnel>();
@@ -534,22 +740,30 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         sprite(ctx, water, px, py);
         continue;
       }
-      if (kind === 'H') {
-        const house = houseAt(i);
-        sprite(ctx, s.buildings ? house.built[0] : house.site[0], px, py);
+      if (isBuilding(kind)) {
+        const spec = houseSpecAt(lvl, H, i);
+        if (!spec) {
+          const house = houseAt(i);
+          sprite(ctx, s.buildings ? house.built[0] : house.site[0], px, py);
+          continue;
+        }
+        const ground = (s.buildings ? spec.built : spec.site).ground;
+        // Grass under a house is the climate's grass.
+        sprite(ctx, ground === String(GRASS) || !ground ? clearGround(lvl, i, t.s, t.z) : ground, px, py);
         continue;
       }
       const mask = tracks[i];
       if (!mask) {
-        sprite(ctx, GRASS + slopeSprite(t.s), px, py);
+        sprite(ctx, kind === 'F' ? FIELDS[Math.floor(hash(farmAt(lvl, i), 5) * FIELDS.length)] + slopeSprite(t.s) : clearGround(lvl, i, t.s, t.z), px, py);
         continue;
       }
       if (isBridge(mask)) {
         // OpenTTD's bridge head: its foundation and grass here, the head itself with the things that stand up.
         const b = analysis.bridgeAt.get(i);
         const f = b ? b.heads[i === b.a ? 0 : 1].f : F_NONE;
-        const top = drawFoundation(ctx, px, py + t.z * Z, f, t.s, t.z);
-        sprite(ctx, GRASS + slopeSprite(top.s), px, py + (t.z - top.z) * Z);
+        const look = linkLook(lvl, i, t.z);
+        const top = drawFoundation(ctx, px, py + t.z * Z, f, t.s, t.z, look);
+        sprite(ctx, plainGround(look, top.s), px, py + (t.z - top.z) * Z);
         continue;
       }
       if (isTunnel(mask)) {
@@ -557,13 +771,14 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         const tunnel = analysis.tunnels.get(i);
         if (!tunnel) continue;
         const d = inward(tunnel, i);
-        sprite(ctx, TUNNEL_SPRITE + d * 2, px, py);
+        sprite(ctx, tunnelSprite(linkLook(lvl, i, t.z), d * 2), px, py);
         const color = s.dashes && pieceColor(analysis.pieceColors.get(linkKey(tunnel)), s.time);
         // The dashes run up to the portal.
         if (color) drawDashes(ctx, L, [...edgeMid(x, y, opp(d)), t.z], [x + 0.5, y + 0.5, t.z], color);
         continue;
       }
-      drawTrackTile(ctx, px, py + t.z * Z, t.s, t.z, maskToBits(mask));
+      const bits = maskToBits(mask);
+      drawTrackTile(ctx, px, py + t.z * Z, t.s, t.z, bits, railLook(lvl, i, t.s, t.z, bits));
       for (let p = 0; p < 6; p++) {
         if (!hasPiece(mask, p)) continue;
         const color = s.dashes && pieceColor(analysis.pieceColors.get(i * 6 + p), s.time);
@@ -656,7 +871,9 @@ function drawGateBlocks(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, fron
       sprite(ctx, BARE, px, py);
       continue;
     }
-    sprite(ctx, g.dir === 0 || g.dir === 2 ? 1012 : 1011, px, py);
+    const lvl = s.level;
+    const look: Look = { climate: lvl.climate, snow: lvl.climate === 'arctic' ? g.z > lvl.snowLine : isDesert(lvl, g.y * lvl.w + g.x) };
+    sprite(ctx, railSprite(look, g.dir === 0 || g.dir === 2 ? 1012 : 1011), px, py);
     const [a, b] = PIECES[straightPiece(g.dir)];
     if (s.dashes) drawDashes(ctx, L, [...edgeMid(x, y, a), z], [...edgeMid(x, y, b), z], g.color);
   }
@@ -817,6 +1034,33 @@ function sortThings(things: Thing[]): Thing[] {
   return out;
 }
 
+/**
+ * OpenTTD's DrawClearLandFence: hedges or fences along the edges of a field
+ * tile where it meets anything but the same field, at the height of the
+ * edge's corner, each placed as OpenTTD places it.
+ */
+function fenceThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, out: Thing[], x: number, y: number) {
+  const { level: lvl } = s;
+  const { tracks, heights: H } = s.state;
+  const i = y * lvl.w + x;
+  const farm = farmAt(lvl, i);
+  const base = FENCES[Math.floor(hash(farm, 6) * FENCES.length)];
+  const { s: slope } = tileSlope(H, lvl.w, x, y);
+  const W1 = lvl.w + 1;
+  // Corner heights: n (x, y), e (x+1, y), s (x+1, y+1), w (x, y+1).
+  const cz = (cx: number, cy: number) => H[cy * W1 + cx];
+  for (let d = 0 as Dir; d < 4; d++) {
+    const nx = x + DX[d], ny = y + DY[d], n = ny * lvl.w + nx;
+    const inside = nx >= 0 && ny >= 0 && nx < lvl.w && ny < lvl.h;
+    if (inside && farmAt(lvl, n) === farm && !tracks[n]) continue;
+    const name = base + FENCE_MOD[d][slope];
+    // S and E fences hang from the south corner; N and W ones are drawn from the tile beyond that edge, at its south corner.
+    const [ax, ay, az] = d === 2 || d === 1 ? [x, y, cz(x + 1, y + 1)] : d === 0 ? [x, y - 1, cz(x + 1, y)] : [x - 1, y, cz(x, y + 1)];
+    const lo = Math.min(...tileCorners(H, lvl.w, x, y));
+    out.push(thing(ctx, L, name, [ax, ay, az], [...EDGE_BOX(x, y, d), lo, lo + LOW_HEIGHT]));
+  }
+}
+
 /** Thin ground boxes along each edge of a tile, for things that stand along it. */
 const EDGE_BOX = (x: number, y: number, d: Dir): [number, number, number, number] => {
   const t = 0.06;
@@ -836,27 +1080,40 @@ function sceneryThings(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, out: 
       if (tunnel) {
         // The front of the portal: the hillside over the tunnel mouth, as OpenTTD sorts it, along the inner edge.
         const d = inward(tunnel, i);
-        out.push(thing(ctx, L, TUNNEL_SPRITE + d * 2 + 1, [x + 15 / 16, y + 15 / 16, tunnel.z], [...EDGE_BOX(x, y, d), tunnel.z, tunnel.z + 1]));
+        const look = linkLook(lvl, i, tileSlope(H, lvl.w, x, y).z);
+        out.push(thing(ctx, L, tunnelSprite(look, d * 2 + 1), [x + 15 / 16, y + 15 / 16, tunnel.z], [...EDGE_BOX(x, y, d), tunnel.z, tunnel.z + 1]));
         continue;
       }
       // Trees are cleared where track is laid and under bridges.
-      if (kind === 'T' && !tracks[i] && !bridged.has(i)) {
+      if ((kind === 'T' || kind === 'Y') && !tracks[i] && !bridged.has(i)) {
+        const tz = tileSlope(H, lvl.w, x, y).z;
         const count = 2 + Math.floor(hash(i, 3) * 3);
         for (let k = 0; k < count; k++) {
           // Spread the trees over the four quarters of the tile.
           const q = (k + Math.floor(hash(i, 4) * 4)) % 4;
           const tx = x + 0.15 + (q & 1) * 0.45 + hash(i, k + 10) * 0.25;
           const ty = y + 0.15 + (q >> 1) * 0.45 + hash(i, k + 20) * 0.25;
-          const name = TREES[Math.floor(hash(i, k + 30) * TREES.length)];
+          const name = treeAt(lvl, i, k + 30, tz);
           const at: Point3 = [tx, ty, groundZ(lvl, H, tx, ty)];
           const box: Box = [tx - 0.1, tx + 0.1, ty - 0.1, ty + 0.1, at[2], at[2] + TREE_HEIGHT];
           out.push(s.trees ? thing(ctx, L, name, at, box) : stumpThing(ctx, L, at, box));
         }
-      } else if (kind === 'H') {
+      } else if (isBuilding(kind)) {
         const z = tileSlope(H, lvl.w, x, y).z;
+        const spec = houseSpecAt(lvl, H, i);
+        if (spec) {
+          // OpenTTD's box, its x axis along the game's y.
+          const t = s.buildings ? spec.built : spec.site;
+          const [dx, dy, sx, sy, sz] = t.box;
+          const bx = x + dy / 16, by = y + dx / 16;
+          if (t.building) out.push(thing(ctx, L, t.building, [bx, by, z], [bx, bx + sy / 16, by, by + sx / 16, z, z + Math.max(1, sz / Z)]));
+          continue;
+        }
         const house = houseAt(i);
         const name = s.buildings ? house.built[1] : house.site[1];
         if (name !== null) out.push(thing(ctx, L, name, [x, y, z], [x + 0.1, x + 0.9, y + 0.1, y + 0.9, z, z + HOUSE_HEIGHT]));
+      } else if (kind === 'F' && !tracks[i]) {
+        fenceThings(ctx, L, s, out, x, y);
       }
     }
   }

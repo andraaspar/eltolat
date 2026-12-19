@@ -1,13 +1,14 @@
 // Solves every level and checks the solution against the game's own rules,
 // then runs its trains for a while: every line's trains must keep getting
 // through, and trains of different lines must never meet.
-// Run: npm run check-levels -- [-v]
+// Run: npm run check-levels -- [-v] [name]   (a name checks only the levels whose names contain it)
 import { parseLevel, levelProblems, solve, analyze, randomLevel, hasPiece, isTunnel, isBridge, type Level, type Solution } from '../src/game/core.ts';
 import { LEVELS } from '../src/game/levels.ts';
 import { CAR, CARS, pathAt, Traffic } from '../src/game/traffic.ts';
 
 const GLYPH = ['│', '─', '└', '┌', '┐', '┘'];
 const verbose = process.argv.includes('-v');
+const only = process.argv.slice(2).find((a) => !a.startsWith('-'))?.toLowerCase();
 
 function show(lvl: Level, map: string[], { tracks, bridges }: Solution) {
   const decks = new Set<number>();
@@ -61,6 +62,7 @@ const bridgeNote = (sol: Solution) => (sol.bridges.length ? `, ${sol.bridges.len
 
 let failed = false;
 for (const def of LEVELS) {
+  if (only && !def.name.toLowerCase().includes(only)) continue;
   const lvl = parseLevel(def);
   for (const problem of levelProblems(lvl)) {
     console.log(`✗ ${def.name}: ${problem}`);
@@ -81,7 +83,7 @@ for (const def of LEVELS) {
   if (verbose) show(lvl, def.map, sol);
 }
 
-for (const seed of [1, 2, 3, 42, 1234]) {
+for (const seed of only ? [] : [1, 2, 3, 42, 1234]) {
   const t0 = performance.now();
   const { def, level, solution } = randomLevel(seed);
   const traffic = trafficProblem(level, solution);

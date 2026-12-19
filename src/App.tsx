@@ -7,6 +7,7 @@ import {
   bridgeMask,
   bridgeShape,
   COLORS,
+  FIELD_COST,
   FOUNDATION_COST,
   parseLevel,
   PIECE_COST,
@@ -530,7 +531,8 @@ export function App() {
               <div style={{ width: `${Math.min(100, (analysis().cost.total / game().budget) * 100)}%` }} />
             </div>
             <div class="breakdown">
-              Track {money(analysis().cost.track + analysis().cost.trees)} · foundations {money(analysis().cost.foundations)} · land{' '}
+              Track {money(analysis().cost.track)}
+              <Show when={analysis().cost.clearing}> · clearing {money(analysis().cost.clearing)}</Show> · foundations {money(analysis().cost.foundations)} · land{' '}
               {money(analysis().cost.terraform)}
               <Show when={analysis().cost.tunnels}> · tunnels {money(analysis().cost.tunnels)}</Show>
               <Show when={analysis().cost.bridges}> · bridges {money(analysis().cost.bridges)}</Show>
@@ -598,7 +600,8 @@ export function App() {
             </li>
             <li>Pinch or scroll to zoom the map; drag to move it.</li>
             <li>
-              The tree and house buttons (keys <b>T</b> and <b>B</b>) cut trees down to stumps and houses down to their foundations, to see the track behind them. Tap
+              Houses and city buildings can’t be built on or bridged; tunnels can run under them. The tree and house buttons (keys <b>T</b> and{' '}
+              <b>B</b>) cut trees down to stumps and buildings down to their foundations, to see the track behind them. Tap
               again to bring them back.
             </li>
             <li>
@@ -612,7 +615,8 @@ export function App() {
               passed.
             </li>
             <li>
-              Each piece costs {money(PIECE_COST)}; building in woods costs {money(TREE_COST)} extra per tile, a foundation {money(FOUNDATION_COST)}{' '}
+              Each piece costs {money(PIECE_COST)}; clearing a tile of trees or cacti costs {money(TREE_COST)} extra, and a tile of farmland{' '}
+              {money(FIELD_COST)}; a foundation costs {money(FOUNDATION_COST)}{' '}
               per tile, moving a corner of land {money(TERRAFORM_COST)} a step, and a tunnel {money(TUNNEL_COST)} for every tile of it, both
               entrances included. A bridge costs {money(BRIDGE_TILE_COST)} for each of its tiles, both ends
               included, plus {money(BRIDGE_DEPTH_COST)} for each step of height between the deck and the land under it on each tile between the
