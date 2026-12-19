@@ -38,9 +38,8 @@ beyond the map and leaving again.
   there is just one kind of bridge, which trains cross at full speed. Its price
   follows its length and its height above the land, and spans over water cost
   more (see below). Its look follows its length: a steel
-  girder bridge for up to 2 tiles between the heads, a cantilever for up to 7
-  and a tubular one beyond that, each one of OpenTTD's bridges fast enough for
-  the trains. A head
+  girder bridge for up to 2 tiles between the heads and OpenTTD's yellow steel
+  suspension bridge beyond that. A head
   on flat land is a ramp up to the deck; a head on a slope rising away from the
   bridge is level with it. Other slopes get OpenTTD's bridge foundation where
   that makes them one of these, and can't hold a head otherwise. Both heads

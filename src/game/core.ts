@@ -396,12 +396,12 @@ const MAX_BRIDGE_HEIGHT = 12;
 
 /**
  * Which of OpenTTD's rail bridge types (by its index in _orig_bridge, as in
- * bridges.json) a bridge looks like, by the tiles between its heads. Each is
- * one that OpenTTD lets span that length and that is faster than the trains:
- * the steel girder (256 km/h) for short ones, the cantilever (160 km/h) for
- * longer ones, and the tubular (320 km/h) beyond what the cantilever spans.
+ * bridges.json) a bridge looks like, by the tiles between its heads: the
+ * steel girder for short ones, and the yellow steel suspension bridge for
+ * longer ones, from the shortest that OpenTTD lets it span. Only the look is
+ * OpenTTD's: trains cross every bridge at full speed.
  */
-export const bridgeLook = (length: number) => (length <= 2 ? 9 : length <= 7 ? 6 : 10);
+export const bridgeLook = (length: number) => (length <= 2 ? 9 : 5);
 
 /** A bridge head: its foundation, the slope on top (flat for a ramp, inclined for a level head) and the height on top. */
 export interface BridgeHead {
