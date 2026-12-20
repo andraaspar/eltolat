@@ -136,6 +136,18 @@ export interface LevelDef {
   climate?: Climate;
   /** In the arctic, the snow line, in height steps: see snowDensity. 3 if left out. */
   snowLine?: number;
+  /** Ships sailing for show, each on the body of water holding its tile: see src/game/ships.ts. */
+  ships?: ShipDef[];
+}
+
+/** OpenTTD's ships: the Yate cargo ship, the MPS oil tanker, the MPS passenger ferry and the Bakewell 300 hovercraft. */
+export type ShipKind = 'cargo' | 'tanker' | 'ferry' | 'hovercraft';
+
+/** A ship for show, sailing on the water that tile (x, y) is part of. Its kind is picked for the water if left out. */
+export interface ShipDef {
+  x: number;
+  y: number;
+  kind?: ShipKind;
 }
 
 export interface Level {
@@ -158,6 +170,7 @@ export interface Level {
   /** For each street tile, the edges its road runs to: bit d for direction d. 0 off the streets. */
   roads: Uint8Array;
   budget?: number;
+  ships: ShipDef[];
 }
 
 /** One bitmask per tile: bit p set means piece p is laid there; TUNNEL marks a tunnel entrance. */
@@ -347,7 +360,7 @@ export function parseLevel(def: LevelDef): Level {
   }
   const climate = def.climate ?? 'temperate';
   if (def.snowLine !== undefined && climate !== 'arctic') throw new Error(`Level ${def.name}: a snow line is for the arctic`);
-  return { name: def.name, hint: def.hint ?? '', w, h, terrain, climate, snowLine: def.snowLine ?? 3, heights, gates, gateAt, colors, pairs, roads, budget: def.budget };
+  return { name: def.name, hint: def.hint ?? '', w, h, terrain, climate, snowLine: def.snowLine ?? 3, heights, gates, gateAt, colors, pairs, roads, budget: def.budget, ships: def.ships ?? [] };
 }
 
 /** Things that make a level unfair or broken before any track is laid. */
@@ -374,6 +387,9 @@ export function levelProblems(lvl: Level): string[] {
         if (!road) out.push(`street at ${x},${y} leads nowhere`);
       }
     }
+  }
+  for (const ship of lvl.ships) {
+    if (!inBounds(lvl, ship.x, ship.y) || lvl.terrain[ship.y * lvl.w + ship.x] !== '~') out.push(`ship at ${ship.x},${ship.y} is not on water`);
   }
   for (const g of lvl.gates) {
     if (!buildable(lvl, g.y * lvl.w + g.x)) out.push(`gate ${g.color} at ${g.x},${g.y} opens onto a tile that can't be built on`);

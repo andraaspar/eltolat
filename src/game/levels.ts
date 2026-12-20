@@ -5,7 +5,8 @@ import type { LevelDef } from './core.ts';
 // uppercase where they leave. Heights are corner heights, one digit each.
 // Gates sit at the height of the land beside them unless gateHeights says
 // otherwise, and keep that height whatever the player does to the land.
-// Budgets come from the solver unless a level sets one.
+// Budgets come from the solver unless a level sets one. Ships, for show,
+// sail the water holding each tile in `ships` (see ships.ts).
 
 export const LEVELS: LevelDef[] = [
   {
@@ -98,6 +99,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'The river',
     hint: 'Trees cost extra to clear. Going round can be cheaper than a bridge.',
+    ships: [{ x: 3, y: 3 }],
     map: [
       '  a       ',
       ' T..~HHTT ',
@@ -168,6 +170,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'Bridges',
     hint: 'The bridge tool builds a bridge between the two tiles you tap, as in OpenTTD. On flat land a head is a ramp up to the deck; on a slope rising away from the bridge it is level with it. Track can run under a bridge.',
+    ships: [{ x: 5, y: 3 }],
     map: [
       '     b    ',
       ' HH...~.T ',
@@ -341,6 +344,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'Oasis',
     hint: 'In the tropics, open land is desert, and cacti cost as much to clear as trees. Along the river the land is green and farmed.',
+    ships: [{ x: 4, y: 3 }],
     climate: 'tropic',
     map: [
       '  a       ',
@@ -447,6 +451,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'Rush hour',
     hint: 'Four lines, a river, a town and its farms.',
+    ships: [{ x: 5, y: 4, kind: 'ferry' }],
     map: [
       '   a    b   ',
       ' =.T...FFF. ',
@@ -465,6 +470,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'Main street',
     hint: 'Main street runs right through the town. A street carries only one line, but a train can cross a straight street at a level crossing. Bridges and tunnels can’t start in a street.',
+    ships: [{ x: 5, y: 7 }],
     map: [
       '    b   c     ',
       'DTT.=..T=.... ',
@@ -516,6 +522,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'Rainforest',
     hint: 'Rainforest grows thick round the lake, and clearing it costs as much as clearing cacti. The desert round it is free to build on, but a hill stands in the way.',
+    ships: [{ x: 5, y: 3 }],
     climate: 'tropic',
     map: [
       '    a      c  ',
@@ -546,6 +553,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'Canals',
     hint: 'Canals cut the old town in three. Two lines run along the quays; the other two have to bridge the canals and quays together, and cross each other on the way.',
+    ships: [{ x: 4, y: 3 }, { x: 6, y: 8 }],
     map: [
       '  a      b  ',
       ' #..##..#.# ',
@@ -587,6 +595,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'Grand junction',
     hint: 'Five lines past a town, a river and its farms, and none may join another.',
+    ships: [{ x: 8, y: 3, kind: 'ferry' }],
     map: [
       '   a   b  c   ',
       ' T.=#H..~.TTT ',
@@ -604,6 +613,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'Lost city',
     hint: 'A city on a mesa above the jungle, a temple along the ridge, and a canal with a street on each bank. Bridges can’t start in a street, so a bridge over the canal has to span both quays too. Five lines, and none may join another.',
+    ships: [{ x: 9, y: 11 }],
     climate: 'tropic',
     map: [
       '   a      c       E ',

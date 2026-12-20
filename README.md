@@ -81,6 +81,14 @@ beyond the map and leaving again.
 - Each level's board and its undo history are kept in the browser, so
   reloading the page (as phones do with tabs left in the background) carries
   on where you left off. The 30 boards played most recently are kept.
+- Some levels have ships sailing for show, OpenTTD's cargo ships, oil
+  tankers, ferries and hovercraft. A level names a tile of water for each
+  (`ships`), and the ship sails the water joined to it: on a river or canal
+  that runs off the map, ships come in from beyond one end now and then and
+  leave beyond the other; on a lake, the ship wanders round it. They pass
+  under bridges and get in nobody's way.
+- Once a level is solved, every so often a plane or a helicopter flies over
+  it, high up, its shadow crossing the land below as in OpenTTD.
 - Pinch or scroll to zoom the map, drag to move it.
 - The tree and house buttons (keys T and B) cut trees and cacti down to stumps
   and houses and city buildings down to their foundations, to see the track behind them; tap again to bring
@@ -135,6 +143,8 @@ npm run build-sprites -- <OpenGFX checkout> <OpenTTD checkout>  # rebuild the sp
 - `src/game/core.ts`: rules, tunnels, bridges, train reachability, the solver and the random map generator (no DOM)
 - `src/game/traffic.ts`: trains and signals: blocks at crossings, reservations, braking (no DOM)
 - `src/game/terrain.ts`: slopes, rail foundations and terraforming, ported from OpenTTD (no DOM)
+- `src/game/ships.ts`: where the ships for show sail, as a function of time (no DOM)
+- `src/game/sky.ts`: the planes and helicopters that fly over a solved level (no DOM)
 - `src/game/levels.ts`: hand-made levels, with the map legend in `parseLevel`
 - `src/draw.ts`: isometric canvas rendering with OpenGFX sprites
 - `src/save.ts`: keeps each level's board and undo history in localStorage
@@ -144,7 +154,8 @@ npm run build-sprites -- <OpenGFX checkout> <OpenTTD checkout>  # rebuild the sp
 ## Graphics
 
 The terrain, bare land, snow, desert, farmland, fence, foundation, track,
-tunnel, bridge, house, road, level crossing, tram track, tree and train sprites come from
+tunnel, bridge, house, road, level crossing, tram track, tree, train, ship
+and aircraft sprites come from
 [OpenGFX](https://github.com/OpenTTD/OpenGFX), the free base graphics set for
 OpenTTD, © the OpenGFX team, under the GNU GPL version 2 (see
 `src/assets/opengfx/`). The signals come from OpenTTD's own base graphics
@@ -174,7 +185,11 @@ git clone --depth 1 https://github.com/OpenTTD/OpenTTD.git ../OpenTTD
 npm run build-sprites -- ../OpenGFX ../OpenTTD
 ```
 
-Trains are recoloured with OpenTTD's company colour remaps, one per line. The
+Trains are recoloured with OpenTTD's company colour remaps, one per line.
+Ships and aircraft come in other company colours, and are picked by
+OpenTTD's `_ship_sprites` and `_aircraft_sprite`; a helicopter's rotor turns
+above it as OpenTTD draws it, and an aircraft's shadow falls where OpenTTD's
+`SetAircraftPosition` puts it. The
 track keeps OpenGFX's own colours; the dashed line showing which line uses it
 is drawn over it.
 

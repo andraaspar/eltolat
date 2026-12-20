@@ -373,6 +373,38 @@ const MORE: number[] = [
   ...[1821, 1828, 1835, 1842, 1863, 1870, 1877, 1884, 1891, 1898, 1905, 1926, 1912, 1919].map((n) => n + 3),
 ];
 
+/**
+ * Ships and aircraft drawn for show: the first of the 8 views of each (OpenTTD's
+ * _ship_sprites and _aircraft_sprite), and the company colours to cut it in.
+ * Ships: Yate cargo ship, MPS oil tanker, MPS passenger ferry, Bakewell 300
+ * hovercraft. Aircraft: Sampson U52, Coleman Count, FFP Dart, Darwin 200,
+ * Bakewell Cotswald LB-3, then the Tricario and Guru X2 helicopters.
+ */
+const WHITE = 790, RED = 779, LIGHT_BLUE = 780, DARK_GREEN = 782, GREY = 789, ORANGE = 787, CREAM = 784, DARK_BLUE = 775, GREEN = 781, YELLOW = 778;
+const VEHICLES: [number, number[]][] = [
+  [3677, [WHITE, DARK_GREEN]], [3669, [RED, GREY]], [3685, [WHITE, LIGHT_BLUE]], [3693, [ORANGE]],
+  [3773, [CREAM]], [3765, [DARK_BLUE]], [3781, [WHITE]], [3797, [RED]], [3805, [GREEN]],
+  [3813, [YELLOW]], [3893, [ORANGE]],
+];
+
+/**
+ * OpenTTD's company colour recolour sprites, 775 to 790 (OpenGFX's
+ * base-0775-recolor.pnml), which write the company colour ramp with the
+ * CC1 and CC1_RANGE macros defined there.
+ */
+const COMPANY_COLOURS: Map<number, number>[] = (() => {
+  const text = readFileSync(join(src, 'sprites/base/base-0775-recolor.pnml'), 'utf8');
+  const block = text.slice(text.indexOf('base_graphics spr775('));
+  const out = [...block.slice(0, block.indexOf('\n}')).matchAll(/recolour_sprite\s*\{([^}]*)\}/g)].map((m) => {
+    const range = m[1].match(/CC1_RANGE\((0x[0-9A-F]+)\)/i);
+    const list = range ? range.slice(1).flatMap((v) => Array.from({ length: 8 }, (_, k) => Number(v) + k)) : m[1].match(/CC1\(([^)]*)\)/)?.[1].split(',').map(Number);
+    if (list?.length !== 8) fail(`can't read company colour ${m[1].trim()}`);
+    return new Map(list.map((to, k) => [CC_START + k, to]));
+  });
+  if (out.length !== 16) fail(`found ${out.length} company colours`);
+  return out;
+})();
+
 /** Base sprites a climate replaces, cut as that climate has them, named number/climate. */
 const CLIMATE_SPRITES: Record<Climate, number[]> = {
   // Grass, rail on grass and its overlays, tunnel entrances, foundations.
@@ -496,6 +528,13 @@ for (const [climate, list] of Object.entries(CLIMATE_SPRITES) as [Climate, numbe
     }
   }
 }
+// Ships and aircraft, 8 views each (OpenTTD's directions N to NW), in
+// company colours (recolour sprites 775 + OpenTTD's Colours), as OpenTTD
+// draws them; helicopter rotors stopped and turning. Named number/p<recolour>.
+for (const [first, pals] of VEHICLES) {
+  for (const pal of pals) for (let k = 0; k < 8; k++) sprites.push(cut(sprite(first + k), `${first + k}/p${pal}`, COMPANY_COLOURS[pal - 775]));
+}
+for (const n of span(3901, 4)) sprites.push(cut(sprite(n), String(n)));
 const houses = readHouses();
 for (const [name, def, remap] of houses) sprites.push(cut(def, name, remap));
 
@@ -756,6 +795,17 @@ OpenGFX's base sprites. The rails set into the streets (\`tram0\` to
 \`tram18\`) are OpenGFX's tram tracks, from its extra set
 (\`sprites/extra/extra-tram-tracks.pnml\`), one for each shape of road in the
 order of OpenTTD's \`GetRoadSpriteOffset\` (\`src/road_cmd.cpp\`).
+
+## Ships and aircraft
+
+The ships (the Yate cargo ship, the MPS oil tanker, the MPS passenger ferry
+and the Bakewell 300 hovercraft), the planes (the Sampson U52, the Coleman
+Count, the FFP Dart, the Darwin 200 and the Bakewell Cotswald LB-3), the
+Tricario and Guru X2 helicopters and their rotors are OpenGFX's base sprites,
+8 views each, picked by OpenTTD's \`_ship_sprites\` (\`src/ship_cmd.cpp\`) and
+\`_aircraft_sprite\` (\`src/aircraft_cmd.cpp\`). They are recoloured with
+OpenTTD's company colours (OpenGFX's recolour sprites 775 to 790), named
+\`<sprite>/p<recolour sprite>\`.
 
 ${credits.replace(/^## 6.0 Credits/, '## OpenGFX credits')}`,
 );

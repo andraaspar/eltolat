@@ -5,6 +5,7 @@
 import { parseLevel, levelProblems, solve, analyze, randomLevel, hasPiece, isTunnel, isBridge, type Level, type Solution } from '../src/game/core.ts';
 import { LEVELS } from '../src/game/levels.ts';
 import { CAR, CARS, pathAt, Traffic } from '../src/game/traffic.ts';
+import { shipViews } from '../src/game/ships.ts';
 
 const GLYPH = ['│', '─', '└', '┌', '┐', '┘'];
 const verbose = process.argv.includes('-v');
@@ -28,6 +29,25 @@ function show(lvl: Level, map: string[], { tracks, bridges }: Solution) {
     }
     console.log(row);
   }
+}
+
+/**
+ * Sails the level's ships for `secs` seconds: where one went ashore (its
+ * middle or its bow or stern over land on the map), or a ship that never
+ * showed, or null.
+ */
+function shipProblem(lvl: Level, secs = 900): string | null {
+  const seen = new Set<number>();
+  const onLand = (x: number, y: number) => x >= 0 && y >= 0 && x < lvl.w && y < lvl.h && lvl.terrain[Math.floor(y) * lvl.w + Math.floor(x)] !== '~';
+  for (let t = 0; t < secs; t += 0.25) {
+    for (const v of shipViews(lvl, t)) {
+      seen.add(v.ship);
+      const l = Math.hypot(v.dx, v.dy);
+      const [ux, uy] = [(v.dx / l) * 0.3, (v.dy / l) * 0.3];
+      if ([[0, 0], [ux, uy], [-ux, -uy]].some(([ex, ey]) => onLand(v.x + ex, v.y + ey))) return `a ship goes ashore at ${v.x.toFixed(2)},${v.y.toFixed(2)}`;
+    }
+  }
+  return seen.size < lvl.ships.length ? 'a ship never sails' : null;
 }
 
 /** Runs the trains for `secs` seconds: why they failed, or null. */
@@ -66,6 +86,11 @@ for (const def of LEVELS) {
   const lvl = parseLevel(def);
   for (const problem of levelProblems(lvl)) {
     console.log(`✗ ${def.name}: ${problem}`);
+    failed = true;
+  }
+  const ships = shipProblem(lvl);
+  if (ships) {
+    console.log(`✗ ${def.name}: ${ships}`);
     failed = true;
   }
   const t0 = performance.now();

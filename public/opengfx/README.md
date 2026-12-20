@@ -52,6 +52,17 @@ OpenGFX's base sprites. The rails set into the streets (`tram0` to
 (`sprites/extra/extra-tram-tracks.pnml`), one for each shape of road in the
 order of OpenTTD's `GetRoadSpriteOffset` (`src/road_cmd.cpp`).
 
+## Ships and aircraft
+
+The ships (the Yate cargo ship, the MPS oil tanker, the MPS passenger ferry
+and the Bakewell 300 hovercraft), the planes (the Sampson U52, the Coleman
+Count, the FFP Dart, the Darwin 200 and the Bakewell Cotswald LB-3), the
+Tricario and Guru X2 helicopters and their rotors are OpenGFX's base sprites,
+8 views each, picked by OpenTTD's `_ship_sprites` (`src/ship_cmd.cpp`) and
+`_aircraft_sprite` (`src/aircraft_cmd.cpp`). They are recoloured with
+OpenTTD's company colours (OpenGFX's recolour sprites 775 to 790), named
+`<sprite>/p<recolour sprite>`.
+
 ## OpenGFX credits
 
 OpenGFX is created by the following people (in reverse alphabetical order):

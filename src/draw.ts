@@ -77,6 +77,8 @@ import {
   type Heights,
 } from './game/terrain.ts';
 import { CAR, CARS, pathAt, type SignalView, type TrainView } from './game/traffic.ts';
+import type { ShipView } from './game/ships.ts';
+import type { AircraftView } from './game/sky.ts';
 import atlasUrl from './assets/opengfx/sprites.png';
 import atlasData from './assets/opengfx/sprites.json';
 import bridgeData from './assets/opengfx/bridges.json';
@@ -128,6 +130,9 @@ export interface Scene {
   /** The trains on the map, and the signals at crossings. */
   trains: TrainView[];
   signals: SignalView[];
+  /** Ships on the water and aircraft in the sky, for show. */
+  ships: ShipView[];
+  aircraft: AircraftView[];
 }
 
 const TILE_W = 64;
@@ -1325,6 +1330,102 @@ function signalThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, out: T
 }
 
 // ---------------------------------------------------------------------------
+// Ships and aircraft, for show.
+
+/** OpenTTD's direction (N, NE, E, SE, S, SW, W, NW) of a heading in game coordinates: the view of an 8-view sprite. */
+function direction(dx: number, dy: number) {
+  return (Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 3 + 8) % 8;
+}
+
+/** The first of the 8 views of each ship (OpenTTD's _ship_sprites), and of each plane and helicopter. */
+const SHIP_SPRITES: Record<ShipView['kind'], number> = { cargo: 3677, tanker: 3669, ferry: 3685, hovercraft: 3693 };
+const PLANE_SPRITES = [3773, 3765, 3781, 3797, 3805];
+const HELI_SPRITES = [3813, 3893];
+/** SPR_ROTOR_MOVING_1: the first of 3 frames of a turning rotor, drawn ROTOR_Z_OFFSET pixels above the helicopter. */
+const ROTOR = 3902;
+const ROTOR_Z = 5 / Z;
+
+/** The company colours the atlas has a vehicle in: the recolour sprite numbers after its sprite's name. */
+const colourCache = new Map<number, string[]>();
+function vehicleSprite(first: number, dir: number, variant: number): string {
+  let list = colourCache.get(first);
+  if (!list) {
+    list = Object.keys(FRAMES).filter((k) => k.startsWith(`${first}/p`)).map((k) => k.slice(k.indexOf('/')));
+    colourCache.set(first, list);
+  }
+  return `${first + dir}${list[variant % list.length]}`;
+}
+
+function shipThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, out: Thing[]) {
+  const { level: lvl } = s;
+  for (const ship of s.ships) {
+    const x = Math.min(lvl.w - 1, Math.max(0, Math.floor(ship.x))), y = Math.min(lvl.h - 1, Math.max(0, Math.floor(ship.y)));
+    if (isCut(lvl, s.state.heights, s.cut, x, y)) continue;
+    const name = vehicleSprite(SHIP_SPRITES[ship.kind], direction(ship.dx, ship.dy), ship.variant);
+    const l = Math.hypot(ship.dx, ship.dy) || 1;
+    const hx = (Math.abs(ship.dx) / l) * 0.4 + 0.12, hy = (Math.abs(ship.dy) / l) * 0.4 + 0.12;
+    out.push(thing(ctx, L, name, [ship.x, ship.y, ship.z], [ship.x - hx, ship.x + hx, ship.y - hy, ship.y + hy, ship.z, ship.z + LOW_HEIGHT], ship.alpha));
+  }
+}
+
+const aircraftSprite = (a: AircraftView) =>
+  vehicleSprite(a.heli ? HELI_SPRITES[a.variant % HELI_SPRITES.length] : PLANE_SPRITES[a.variant % PLANE_SPRITES.length], direction(a.dx, a.dy), Math.floor(a.variant / 8));
+
+/** Sprites as flat dark shapes, for shadows, made once each. */
+const shadows = new Map<string, HTMLCanvasElement>();
+function shadowOf(name: string): HTMLCanvasElement {
+  let c = shadows.get(name);
+  if (!c) {
+    const [sx, sy, w, h] = FRAMES[name];
+    c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d')!;
+    g.drawImage(atlas, sx, sy, w, h, 0, 0, w, h);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, w, h);
+    shadows.set(name, c);
+  }
+  return c;
+}
+
+/**
+ * The shadows of aircraft on the ground, as OpenTTD casts them: on the land
+ * below, moved back along its y (our x) by an eighth of the height above it
+ * in its units, and darkening what they fall on. None off the map, nor
+ * with the land cut away.
+ */
+function drawAircraftShadows(ctx: CanvasRenderingContext2D, L: Layout, s: Scene) {
+  if (s.cut !== null) return;
+  const { level: lvl } = s;
+  for (const a of s.aircraft) {
+    const ground = groundZ(lvl, s.state.heights, a.x, a.y);
+    const fx = a.x - (a.z - ground) / 16, fy = a.y;
+    const o = Math.max(-fx, fx - lvl.w, -fy, fy - lvl.h, 0);
+    if (o > 0) continue;
+    const name = aircraftSprite(a);
+    const [, , , , ox, oy] = FRAMES[name];
+    const [px, py] = project(L, fx, fy, groundZ(lvl, s.state.heights, fx, fy));
+    ctx.globalAlpha = 0.3;
+    ctx.drawImage(shadowOf(name), Math.round(px) + ox, Math.round(py) + oy);
+    ctx.globalAlpha = 1;
+  }
+}
+
+/** Aircraft above everything else, a helicopter's rotor turning over it. */
+function drawAircraft(ctx: CanvasRenderingContext2D, L: Layout, s: Scene) {
+  for (const a of s.aircraft) {
+    const [px, py] = project(L, a.x, a.y, a.z);
+    sprite(ctx, aircraftSprite(a), px, py);
+    if (a.heli) {
+      const [rx, ry] = project(L, a.x, a.y, a.z + ROTOR_Z);
+      sprite(ctx, ROTOR + (Math.floor(a.age * 15) % 3), rx, ry);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Markers drawn over everything.
 
 function drawBreaks(ctx: CanvasRenderingContext2D, L: Layout, breaks: Point3[], cut: number | null) {
@@ -1509,13 +1610,16 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene) {
   drawGround(ctx, s, L);
   drawSkirt(ctx, s, L);
   drawGateBlocks(ctx, s, L, true);
+  drawAircraftShadows(ctx, L, s);
 
   const things: Thing[] = [];
   sceneryThings(ctx, s, L, things);
   bridgeThings(ctx, s, L, things);
   signalThings(ctx, L, s, things);
+  shipThings(ctx, L, s, things);
   for (const t of s.trains) trainThings(ctx, L, s, t, things);
   for (const t of sortThings(things)) t.draw();
+  drawAircraft(ctx, L, s);
 
   drawBreaks(ctx, L, s.analysis.breaks, s.cut);
   drawGateMarks(ctx, s, L);

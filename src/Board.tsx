@@ -19,6 +19,8 @@ import {
 import { drawScene, headingPiece, isCut, layout, pickTile, type Heading, type Hover, type Pick, type Scene } from './draw.ts';
 import { FitIcon } from './Icons.tsx';
 import { Traffic } from './game/traffic.ts';
+import { shipViews } from './game/ships.ts';
+import { Sky } from './game/sky.ts';
 
 export type Tool = Heading | 'tunnel' | 'bridge' | 'remove' | 'raise' | 'lower';
 
@@ -154,9 +156,11 @@ function readInsets(el: HTMLElement): Insets {
 export function Board(props: Props) {
   let canvas!: HTMLCanvasElement;
   // Latest props for the animation loop and handlers, which run outside Solid's tracking.
-  let view: Omit<Scene, 'hover' | 'bridgePick' | 'flash' | 'time' | 'trains' | 'signals'> | null = null;
+  let view: Omit<Scene, 'hover' | 'bridgePick' | 'flash' | 'time' | 'trains' | 'signals' | 'ships' | 'aircraft'> | null = null;
   /** The trains and signals, run on from frame to frame. */
   const traffic = new Traffic();
+  /** Aircraft crossing the sky once the level is solved. */
+  const sky = new Sky();
   let tool: Tool = '-';
   let bridgeStart: number | null = null;
   /** The head tapped first and the bridges that can be built from it, kept for drawing. */
@@ -227,6 +231,7 @@ export function Board(props: Props) {
     (v) => {
       const newLevel = view?.level !== v.level;
       if (newLevel || view?.analysis !== v.analysis) traffic.sync(v.level, v.analysis);
+      if (newLevel) sky.reset(v.level);
       view = { level: v.level, state: v.state, analysis: v.analysis, cut: v.cut, trees: v.trees, buildings: v.buildings, dashes: v.dashes };
       tool = v.tool;
       bridgeStart = v.bridgeStart;
@@ -270,9 +275,11 @@ export function Board(props: Props) {
       raf = requestAnimationFrame(loop);
       const now = performance.now();
       // Don't jump far ahead after the tab was hidden.
-      traffic.step(Math.min(0.1, (now - last) / 1000));
+      const dt = Math.min(0.1, (now - last) / 1000);
+      traffic.step(dt);
       last = now;
       if (!view) return;
+      sky.step(dt, view.analysis.won);
       const dpr = window.devicePixelRatio || 1;
       const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
       if (canvas.width !== w || canvas.height !== h) {
@@ -303,6 +310,8 @@ export function Board(props: Props) {
         time: (now - start) / 1000,
         trains: traffic.trainViews,
         signals: traffic.signals,
+        ships: shipViews(view.level, (now - start) / 1000),
+        aircraft: sky.views,
       });
     };
     loop();
