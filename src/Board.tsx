@@ -37,10 +37,10 @@ interface Props {
   /** With the bridge tool: the head tapped first, waiting for the other one. */
   bridgeStart: number | null;
   onBridgeStart: (i: number | null) => void;
-  /** Both heads of a bridge that can be built are picked: time to build it. */
-  onBridge: (a: number, b: number) => void;
-  /** A tap changed the track or the ground. */
-  onEdit: (state: State) => void;
+  /** Both heads of a bridge that can be built are picked, by a tap at client point `at`: time to build it. */
+  onBridge: (a: number, b: number, at: Pt) => void;
+  /** A tap at client point `at` changed the track or the ground. */
+  onEdit: (state: State, at: Pt) => void;
   /** A tap asked for something the rules don't allow. */
   onProblem: (message: string) => void;
 }
@@ -53,7 +53,7 @@ const MAX_SCALE = 6;
 /** Seconds a tap with the bridge tool on a touch screen stays drawn, fading out. */
 const FLASH_TIME = 1.2;
 
-interface Pt {
+export interface Pt {
   x: number;
   y: number;
 }
@@ -376,20 +376,20 @@ export function Board(props: Props) {
         const tracks = state.tracks.slice();
         tracks[i] = 0;
         if (b) for (const end of [b.a, b.b]) tracks[end] = 0;
-        props.onEdit({ tracks, heights: state.heights, bridges: b ? state.bridges.filter((d) => d.a !== b.a || d.b !== b.b) : state.bridges });
+        props.onEdit({ tracks, heights: state.heights, bridges: b ? state.bridges.filter((d) => d.a !== b.a || d.b !== b.b) : state.bridges }, p);
       } else if (act.start === null) {
         props.onBridgeStart(i);
         if (!bridgesFrom(level, state, i).length) props.onProblem('No bridge can be built from here.');
       }
       else if (act.start === i) props.onBridgeStart(null);
       else if (act.problem) props.onProblem(act.problem);
-      else props.onBridge(act.start, i);
+      else props.onBridge(act.start, i, p);
       return;
     }
     if (act.kind === 'corner') {
       const r = terraform(level, state, act.cx, act.cy, act.dir);
       if (typeof r === 'string') props.onProblem(r);
-      else props.onEdit(r);
+      else props.onEdit(r, p);
       return;
     }
     if (act.kind !== 'tile' && act.problem) {
@@ -404,7 +404,7 @@ export function Board(props: Props) {
       else for (const end of [t.a, t.b]) tracks[end] = act.removing ? 0 : tunnelMask(t.dir);
     } else if (act.kind === 'tile') tracks[i] = 0;
     else tracks[i] ^= 1 << act.piece;
-    props.onEdit({ tracks, heights: state.heights, bridges: state.bridges });
+    props.onEdit({ tracks, heights: state.heights, bridges: state.bridges }, p);
   }
 
   const onPointerDown = (e: PointerEvent) => {

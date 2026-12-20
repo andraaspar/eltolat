@@ -107,7 +107,9 @@ beyond the map and leaving again.
   trees under it are included, but each head on farmland costs $100 more. On each tile between the heads it costs $50
   more for each step the deck is above the lowest corner of the land there,
   and $100 more if that tile is water. The budget is the cost of the solver's own solution,
-  which never terraforms, so it can sometimes be beaten.
+  which never terraforms, so it can sometimes be beaten. Each tap that changes
+  the cost shows what it cost floating up from where you tapped: gold for money
+  spent, red if it took you over budget, green for money back.
 
 ## Development
 

@@ -7,6 +7,7 @@ import {
   bridgeMask,
   bridgeShape,
   COLORS,
+  costOf,
   FIELD_COST,
   FOUNDATION_COST,
   parseLevel,
@@ -21,7 +22,7 @@ import {
   type State,
 } from './game/core.ts';
 import { LEVELS } from './game/levels.ts';
-import { Board, type Tool } from './Board.tsx';
+import { Board, type Pt, type Tool } from './Board.tsx';
 import { HEADINGS, type Heading } from './draw.ts';
 import { loadBoard, saveBoard } from './save.ts';
 import {
@@ -86,6 +87,17 @@ interface Toast {
   title?: string;
   text: string;
 }
+
+/** What a tap just cost (or, below zero, gave back), floating up from where it was made. */
+interface PriceTag {
+  id: number;
+  at: Pt;
+  amount: number;
+  /** The tap took the cost over the budget. */
+  over: boolean;
+}
+/** Milliseconds a price tag floats before it is gone; matches the price-float animation. */
+const PRICE_TIME = 1400;
 
 const PROGRESS_KEY = 'eltolat.progress';
 const SCENERY_KEY = 'eltolat.scenery';
@@ -175,8 +187,22 @@ export function App() {
     goTo({ kind: 'level', index: i > 0 ? i - 1 : i === 0 ? 0 : LEVELS.length - 1 });
   };
 
+  const [prices, setPrices] = createSignal<PriceTag[]>(() => (game(), []));
+  let priceId = 0;
+  /** Floats up what going from the current board to `next` costs, from client point `at`. */
+  const showPrice = (next: State, at: Pt) => {
+    const before = analysis().cost.total;
+    const after = costOf(game().level, next).total;
+    if (after === before) return;
+    const id = ++priceId;
+    setPrices((list) => [...list.slice(-7), { id, at, amount: after - before, over: after > before && after > game().budget }]);
+    setTimeout(() => setPrices((list) => list.filter((t) => t.id !== id)), PRICE_TIME);
+  };
+
   const remember = () => setHistory((h) => [...h.slice(-99), state()]);
-  const edit = (next: State) => {
+  /** A new board; `at` is where on screen the tap that made it was, to show its price there. */
+  const edit = (next: State, at?: Pt) => {
+    if (at) showPrice(next, at);
     remember();
     setState(next);
   };
@@ -191,16 +217,15 @@ export function App() {
     if (!s.tracks.some((m) => m) && s.heights.every((v, i) => v === lvl.heights[i])) return;
     edit(fresh(lvl));
   };
-  /** Builds the bridge between heads a and b, which the board has checked. */
-  const buildBridge = (a: number, b: number) => {
+  /** Builds the bridge between heads a and b, which the board has checked, tapped at client point `at`. */
+  const buildBridge = (a: number, b: number, at: Pt) => {
     const s = state();
     const br = bridgeShape(game().level, s.heights, a, b);
     setBridgeStart(null);
     if (typeof br === 'string') return;
     const tracks = s.tracks.slice();
     tracks[br.a] = tracks[br.b] = bridgeMask(br.dir);
-    edit({ tracks, heights: s.heights, bridges: [...s.bridges, { a: br.a, b: br.b }] });
-    notify({ kind: 'info', text: `Bridge built for ${money(br.cost)}.` }, 2500);
+    edit({ tracks, heights: s.heights, bridges: [...s.bridges, { a: br.a, b: br.b }] }, at);
   };
 
   const showSolution = () => {
@@ -450,6 +475,17 @@ export function App() {
         </button>
       </div>
 
+      <div class="prices" aria-hidden="true">
+        <For each={prices()}>
+          {(t) => (
+            <span class={['price', t.amount > 0 ? 'spent' : 'refund', { over: t.over }]} style={{ left: `${t.at.x}px`, top: `${t.at.y}px` }}>
+              {t.amount > 0 ? '−' : '+'}
+              {money(Math.abs(t.amount))}
+            </span>
+          )}
+        </For>
+      </div>
+
       <div class="toasts" aria-live="polite">
         <For each={toasts()}>
           {(t) => (
@@ -630,7 +666,8 @@ export function App() {
               per tile, moving a corner of land {money(TERRAFORM_COST)} a step, and a tunnel {money(TUNNEL_COST)} for every tile of it, both
               entrances included. A bridge costs {money(BRIDGE_TILE_COST)} for each of its tiles, both ends
               included, plus {money(BRIDGE_DEPTH_COST)} for each step of height between the deck and the land under it on each tile between the
-              ends; each tile over water costs {money(BRIDGE_WATER_COST)} more. Stay within budget.
+              ends; each tile over water costs {money(BRIDGE_WATER_COST)} more. Stay within budget. What each tap cost floats up from where you tapped it,
+              in red if it took you over budget, and in green when it gave money back.
             </li>
           </ul>
         </details>

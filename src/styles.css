@@ -286,6 +286,73 @@ button.round.scenery.off {
   }
 }
 
+/* What a tap just cost, floating up from where it was made. */
+
+.prices {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.price {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  font-weight: 700;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--accent);
+  text-shadow:
+    0 1px 0 #000,
+    0 0 3px #000,
+    0 0 6px rgba(0, 0, 0, 0.8);
+  animation: price-float 1.4s ease-out forwards;
+}
+
+.price.refund {
+  color: var(--ok);
+}
+
+.price.over {
+  color: var(--bad);
+}
+
+@keyframes price-float {
+  /* Start above the pointer or finger, so it isn't hidden under it. */
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% - 14px)) scale(0.8);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, calc(-100% - 22px)) scale(1);
+  }
+  65% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% - 64px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .price {
+    animation-name: price-fade;
+    transform: translate(-50%, calc(-100% - 22px));
+  }
+  @keyframes price-fade {
+    65% {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+}
+
 .popup-layer {
   position: absolute;
   z-index: 4;
