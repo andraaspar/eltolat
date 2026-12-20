@@ -25,6 +25,10 @@
 // trains cross at full speed. Its price follows its length and how far its
 // deck is above the land under it, and is higher over water (see bridgeShape); its look follows its
 // length (see bridgeLook).
+//
+// Streets go further than OpenTTD: trains may run along a paved town street,
+// in rails set into the paving, as long as they follow the road. A train can
+// also cross a straight street at a level crossing, as in OpenTTD.
 
 import {
   applyFoundation,
@@ -92,7 +96,7 @@ export type Point = [number, number];
 /** A point in tiles, with its height in height steps. */
 export type Point3 = [number, number, number];
 /** A tile's terrain: see parseLevel for the legend. */
-export type Terrain = '.' | ',' | 'T' | 'Y' | 'F' | '~' | 'H' | '#';
+export type Terrain = '.' | ',' | 'T' | 'Y' | 'F' | '~' | 'H' | '#' | '=';
 /**
  * OpenTTD's climates: temperate; arctic (sub-arctic), where the land above
  * the snow line is under snow; and tropic (sub-tropical), with desert.
@@ -151,6 +155,8 @@ export interface Level {
   colors: string[];
   /** Colour -> indices of its entry and exit gates. */
   pairs: Record<string, { entry: number; exit: number }>;
+  /** For each street tile, the edges its road runs to: bit d for direction d. 0 off the streets. */
+  roads: Uint8Array;
   budget?: number;
 }
 
@@ -204,7 +210,34 @@ export const turnOk = (v1: Vec, v2: Vec) => v1[0] * v2[0] + v1[1] * v2[1] > 0;
 const outward = (d: Dir): Vec => [DX[d] * 2, DY[d] * 2];
 
 export const inBounds = (lvl: Level, x: number, y: number) => x >= 0 && y >= 0 && x < lvl.w && y < lvl.h;
-export const buildable = (lvl: Level, i: number) => '.,TYF'.includes(lvl.terrain[i]);
+export const buildable = (lvl: Level, i: number) => '.,TYF='.includes(lvl.terrain[i]);
+/** A paved town street: track on it must follow the road (see streetProblem). */
+export const isStreet = (t: Terrain) => t === '=';
+/** Where a tunnel entrance or a bridge head can go: not on a street. */
+export const linkable = (lvl: Level, i: number) => buildable(lvl, i) && !isStreet(lvl.terrain[i]);
+/** Road masks of the two straight roads: along N-S and along E-W. */
+const ROAD_NS = (1 << N) | (1 << S), ROAD_EW = (1 << E) | (1 << W);
+
+/**
+ * Why track `mask` can't lie on street tile i with heights H, or null if it
+ * can. Each piece must run along the road, joining two edges the road runs
+ * to, or cross a straight road on flat land at a level crossing.
+ */
+export function streetProblem(lvl: Level, H: Heights, i: number, mask: number): string | null {
+  const road = lvl.roads[i];
+  for (let p = 0; p < 6; p++) {
+    if (!hasPiece(mask, p)) continue;
+    const [a, b] = PIECES[p];
+    if (road & (1 << a) && road & (1 << b)) continue;
+    const across = p === 0 ? ROAD_EW : p === 1 ? ROAD_NS : -1;
+    if (road === across) {
+      if (tileSlope(H, lvl.w, i % lvl.w, Math.floor(i / lvl.w)).s !== SLOPE_FLAT) return 'A level crossing needs flat land.';
+      continue;
+    }
+    return 'Track on a street must follow the road, or cross it straight.';
+  }
+  return null;
+}
 /** A house or a city building: nothing can be built on it or over it. */
 export const isBuilding = (t: Terrain) => t === 'H' || t === '#';
 /** What clearing tile i to lay track costs: trees, cacti and farmland. */
@@ -239,7 +272,11 @@ export function snowDensity(lvl: Level, z: number): number {
  *   T  trees (cost extra to clear)     Y  cacti, in the desert (as trees)
  *   F  farmland (costs more to clear)  ~  water
  *   H  house                           #  city building (neither can be built on)
- * On the border, a-e mark where trains of a colour come in, A-E where they leave.
+ *   =  paved street: its road joins the streets next to it, and where it
+ *      ends it runs on straight to the far edge of the tile
+ * On the border, a-e mark where trains of a colour come in, A-E where they leave,
+ * and = where a street runs on off the map. A street also runs out to a gate
+ * beside it.
  */
 export function parseLevel(def: LevelDef): Level {
   const rows = def.map;
@@ -255,7 +292,7 @@ export function parseLevel(def: LevelDef): Level {
       const ch = rows[r][c];
       const border = r === 0 || c === 0 || r === h + 1 || c === w + 1;
       if (!border) {
-        if (!'.,TYF~H#'.includes(ch)) throw new Error(`Level ${def.name}: unknown tile '${ch}'`);
+        if (!'.,TYF~H#='.includes(ch)) throw new Error(`Level ${def.name}: unknown tile '${ch}'`);
         if (ch === 'Y' && def.climate !== 'tropic') throw new Error(`Level ${def.name}: cacti grow in the tropics only`);
         terrain.push(ch as Terrain);
         continue;
@@ -293,9 +330,24 @@ export function parseLevel(def: LevelDef): Level {
     }
     pairs[c] = { entry, exit };
   }
+  // Each street's road runs to the streets beside it, and off the map where the border has = or a gate.
+  const roads = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (terrain[y * w + x] !== '=') continue;
+      for (let d = 0 as Dir; d < 4; d++) {
+        const nx = x + DX[d], ny = y + DY[d];
+        const inside = nx >= 0 && ny >= 0 && nx < w && ny < h;
+        if (inside ? terrain[ny * w + nx] === '=' : /[=a-e]/i.test(rows[ny + 1][nx + 1])) roads[y * w + x] |= 1 << d;
+      }
+      // A street that ends here runs on straight to the far edge of the tile, where the town ends.
+      const r = roads[y * w + x];
+      if (r && !(r & (r - 1))) roads[y * w + x] |= 1 << opp((31 - Math.clz32(r)) as Dir);
+    }
+  }
   const climate = def.climate ?? 'temperate';
   if (def.snowLine !== undefined && climate !== 'arctic') throw new Error(`Level ${def.name}: a snow line is for the arctic`);
-  return { name: def.name, hint: def.hint ?? '', w, h, terrain, climate, snowLine: def.snowLine ?? 3, heights, gates, gateAt, colors, pairs, budget: def.budget };
+  return { name: def.name, hint: def.hint ?? '', w, h, terrain, climate, snowLine: def.snowLine ?? 3, heights, gates, gateAt, colors, pairs, roads, budget: def.budget };
 }
 
 /** Things that make a level unfair or broken before any track is laid. */
@@ -314,6 +366,13 @@ export function levelProblems(lvl: Level): string[] {
     for (let x = 0; x < lvl.w; x++) {
       const t = lvl.terrain[y * lvl.w + x];
       if ((t === '~' || isBuilding(t)) && tileSlope(lvl.heights, lvl.w, x, y).s) out.push(`${t === '~' ? 'water' : 'house'} at ${x},${y} is not flat`);
+      if (isStreet(t)) {
+        // As OpenTTD's town roads without foundations: flat, or a straight road straight up a slope.
+        const road = lvl.roads[y * lvl.w + x];
+        const slope = tileSlope(lvl.heights, lvl.w, x, y).s, up = inclinedDir(slope);
+        if (slope && (up === -1 || road !== (up & 1 ? ROAD_EW : ROAD_NS))) out.push(`street at ${x},${y} is on a slope it can't climb`);
+        if (!road) out.push(`street at ${x},${y} leads nowhere`);
+      }
     }
   }
   for (const g of lvl.gates) {
@@ -408,6 +467,7 @@ export function tunnelProblem(lvl: Level, s: State, i: number): string | null {
   for (const end of [t.a, t.b]) {
     if (isBuilding(lvl.terrain[end])) return 'A building is in the way.';
     if (lvl.terrain[end] === '~') return 'Can’t build on water.';
+    if (isStreet(lvl.terrain[end])) return 'A tunnel can’t start in a street.';
     if (s.tracks[end]) return end === i ? 'Clear the tile first.' : 'Clear the tile at the other end first.';
   }
   if (underWater(lvl, t)) return 'A tunnel can’t run under water.';
@@ -424,8 +484,8 @@ function tunnelsOk(lvl: Level, s: State, tunnels: Tunnel[]): boolean {
     (t, k) =>
       s.tracks[t.a] === tunnelMask(t.dir) &&
       s.tracks[t.b] === tunnelMask(t.dir) &&
-      buildable(lvl, t.a) &&
-      buildable(lvl, t.b) &&
+      linkable(lvl, t.a) &&
+      linkable(lvl, t.b) &&
       !underWater(lvl, t) &&
       tunnels.every((u, n) => n === k || !tunnelsClash(t, u)),
   );
@@ -554,6 +614,7 @@ export function bridgeProblem(lvl: Level, s: State, br: Bridge, others: readonly
   for (const end of [br.a, br.b]) {
     if (isBuilding(lvl.terrain[end])) return 'A building is in the way.';
     if (lvl.terrain[end] === '~') return 'Can’t build on water.';
+    if (isStreet(lvl.terrain[end])) return 'A bridge can’t start in a street.';
     if (built ? s.tracks[end] !== bridgeMask(br.dir) : s.tracks[end]) return end === br.a ? 'Clear the tile first.' : 'Clear the tile at the other end first.';
   }
   const axis = (d: Dir) => d & 1;
@@ -587,6 +648,7 @@ function bridgesOk(lvl: Level, s: State, bridges: Bridge[]): boolean {
 
 /** The foundation tile i needs for its track, or F_INVALID when the track can't sit on this slope. */
 export function tileFoundation(lvl: Level, H: Heights, i: number, mask: number): number {
+  if (lvl.roads[i] && streetProblem(lvl, H, i, mask)) return F_INVALID;
   return railFoundation(tileSlope(H, lvl.w, i % lvl.w, Math.floor(i / lvl.w)).s, maskToBits(mask));
 }
 
@@ -597,6 +659,10 @@ export function buildProblem(lvl: Level, s: State, i: number, p: number): string
   const t = lvl.terrain[i];
   if (t === '~') return 'Can’t build on water.';
   if (isBuilding(t)) return 'A building is in the way.';
+  if (isStreet(t)) {
+    const problem = streetProblem(lvl, s.heights, i, s.tracks[i] | (1 << p));
+    if (problem) return problem;
+  }
   if (tileFoundation(lvl, s.heights, i, s.tracks[i] | (1 << p)) === F_INVALID) return 'Can’t build this piece on that slope.';
   return null;
 }
@@ -611,6 +677,7 @@ export function terraform(lvl: Level, s: State, cx: number, cy: number, dir: 1 |
     const t = lvl.terrain[i];
     if (isBuilding(t)) return 'A building is in the way.';
     if (t === '~') return 'Water is in the way.';
+    if (isStreet(t)) return 'A street is in the way.';
     if (isTunnel(s.tracks[i])) return 'Take up the tunnel first.';
     const x = i % lvl.w, y = Math.floor(i / lvl.w);
     if (isBridge(s.tracks[i])) {
@@ -993,7 +1060,7 @@ function tunnelSite(lvl: Level, i: number): Tunnel | null {
   if (!sites) {
     sites = lvl.terrain.map((_, k) => {
       const t = tunnelFrom(lvl, lvl.heights, k);
-      return typeof t === 'string' || !buildable(lvl, t.a) || !buildable(lvl, t.b) || underWater(lvl, t) ? null : t;
+      return typeof t === 'string' || !linkable(lvl, t.a) || !linkable(lvl, t.b) || underWater(lvl, t) ? null : t;
     });
     tunnelSites.set(lvl, sites);
   }

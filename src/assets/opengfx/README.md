@@ -24,7 +24,7 @@ base graphics, `media/baseset/openttd/signals.png`, with the offsets from
 `signals.nfo` next to it: "Pre-signal, semaphore, and PBS graphics by Michael
 Blunck". OpenTTD is free software under the GNU General Public License version 2.
 
-Source: https://github.com/OpenTTD/OpenTTD, commit b3fc0beefeee4861147f0501630b9246d5c9d59f.
+Source: https://github.com/OpenTTD/OpenTTD, commit f541b67a9d811857728b677e1b2803284f55e9db.
 
 ## Bridges
 
@@ -43,6 +43,14 @@ climates and town zones it is built in, and the OpenGFX sprites for its ground
 and building, finished and while being built, with the box OpenTTD sorts the
 building by. The snow, desert, farmland and fence sprites, and the sub-arctic
 and sub-tropical replacements, are OpenGFX's too.
+
+## Streets
+
+The paved town roads, the roads under snow and the level crossings are
+OpenGFX's base sprites. The rails set into the streets (`tram0` to
+`tram18`) are OpenGFX's tram tracks, from its extra set
+(`sprites/extra/extra-tram-tracks.pnml`), one for each shape of road in the
+order of OpenTTD's `GetRoadSpriteOffset` (`src/road_cmd.cpp`).
 
 ## OpenGFX credits
 

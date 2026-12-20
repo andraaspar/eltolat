@@ -64,6 +64,8 @@ import {
   SLOPE_FLAT,
   SLOPE_NE,
   SLOPE_NS,
+  SLOPE_NW,
+  SLOPE_SE,
   SLOPE_SW,
   TRACK_LEFT,
   TRACK_LOWER,
@@ -569,6 +571,44 @@ function junctionGround(bits: number) {
   return 1022;
 }
 
+// Streets: OpenTTD's paved town roads, with rails set into them where trains run along them.
+
+/** OpenTTD's road bit for each game direction: N is its NE edge, E its SE, S its SW and W its NW. */
+const ROAD_BIT = [8, 4, 2, 1];
+/** OpenTTD's GetRoadSpriteOffset on flat land, by road bits; on a slope, by the slope. */
+const ROAD_OFFSET = [0, 18, 17, 7, 16, 0, 10, 5, 15, 8, 1, 4, 9, 3, 6, 2];
+const ROAD_SLOPE_OFFSET: Record<number, number> = { [SLOPE_NE]: 11, [SLOPE_SE]: 12, [SLOPE_SW]: 13, [SLOPE_NW]: 14 };
+/** SPR_ROAD_PAVED_STRAIGHT_Y: the first paved road sprite. The same roads under snow start at SPR_ROAD_Y_SNOW. */
+const ROAD_PAVED = 1313, ROAD_SNOW = 1351;
+/** Rail across a paved road, by rail axis (OpenTTD's X, the game's N-S, first), and under snow. */
+const CROSSING_PAVED = 1374, CROSSING_SNOW = 1378;
+
+/** The road sprite offset for a road joining the edges in `dirs` (a bit per direction) on slope s. */
+function roadOffset(dirs: number, s: number): number {
+  if (s !== SLOPE_FLAT) return ROAD_SLOPE_OFFSET[s] ?? 0;
+  let bits = 0;
+  for (let d = 0; d < 4; d++) if (dirs & (1 << d)) bits |= ROAD_BIT[d];
+  return ROAD_OFFSET[bits];
+}
+
+/**
+ * A street tile: the paved road, or a level crossing where track crosses it,
+ * and rails set into the road where track runs along it. As OpenTTD, roads
+ * above the snow line lie under snow. (px, py) is the tile's top corner.
+ */
+function drawStreetTile(ctx: CanvasRenderingContext2D, lvl: Level, i: number, px: number, py: number, s: number, z: number, mask: number) {
+  const road = lvl.roads[i];
+  const snow = lvl.climate === 'arctic' && z > lvl.snowLine;
+  let across = -1;
+  for (const p of [0, 1]) if (hasPiece(mask, p) && !(road & (1 << PIECES[p][0]))) across = p;
+  if (across >= 0) sprite(ctx, snow ? CROSSING_SNOW + across : climateSprite(lvl.climate, CROSSING_PAVED + across), px, py);
+  else sprite(ctx, (snow ? ROAD_SNOW : ROAD_PAVED) + roadOffset(road, s), px, py);
+  for (let p = 0; p < 6; p++) {
+    if (p === across || !hasPiece(mask, p)) continue;
+    sprite(ctx, `tram${roadOffset((1 << PIECES[p][0]) | (1 << PIECES[p][1]), s)}`, px, py);
+  }
+}
+
 /** Cheap deterministic noise per tile, for picking trees and houses. */
 function hash(i: number, k: number) {
   const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
@@ -753,6 +793,14 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         continue;
       }
       const mask = tracks[i];
+      if (kind === '=') {
+        drawStreetTile(ctx, lvl, i, px, py, t.s, t.z, mask);
+        for (let p = 0; p < 6; p++) {
+          const color = hasPiece(mask, p) && s.dashes && pieceColor(analysis.pieceColors.get(i * 6 + p), s.time);
+          if (color) drawDashes(ctx, L, ...pieceEnds(lvl, H, x, y, p), color);
+        }
+        continue;
+      }
       if (!mask) {
         sprite(ctx, kind === 'F' ? FIELDS[Math.floor(hash(farmAt(lvl, i), 5) * FIELDS.length)] + slopeSprite(t.s) : clearGround(lvl, i, t.s, t.z), px, py);
         continue;

@@ -362,6 +362,11 @@ const MORE: number[] = [
   ...span(4090, 36),
   // Concrete, under town buildings.
   1420,
+  // Paved town roads with sidewalks, in OpenTTD's road sprite order (GetRoadSpriteOffset),
+  // and the same roads under snow.
+  ...span(1313, 19), ...span(1351, 19),
+  // Rail across a paved road (SPR_CROSSING_OFF_X_RAIL + 4, by rail axis), and on snow (+ 8).
+  1374, 1375, 1378, 1379,
   // Arctic trees, full-grown (the 4th of each 7), and their snowy versions.
   ...[1709, 1716, 1723, 1730, 1737, 1744, 1751, 1758].flatMap((n) => [n + 3, n + 56 + 3]),
   // Tropical trees, full-grown: rainforest trees and palms, and cacti.
@@ -371,10 +376,23 @@ const MORE: number[] = [
 /** Base sprites a climate replaces, cut as that climate has them, named number/climate. */
 const CLIMATE_SPRITES: Record<Climate, number[]> = {
   // Grass, rail on grass and its overlays, tunnel entrances, foundations.
-  arctic: [...groundSet(3981), ...span(1005, 32), ...span(2365, 8), ...span(990, 14)],
+  arctic: [...groundSet(3981), ...span(1005, 32), ...span(2365, 8), ...span(990, 14), 1374, 1375],
   // The same, and desert (1/2 and full, in place of snow), rail on it and tunnels in it.
-  tropic: [...groundSet(3981), ...span(1005, 32), ...span(2365, 8), ...span(990, 14), ...groundSet(4493), ...groundSet(4550), ...span(1037, 26), ...span(2397, 8)],
+  tropic: [...groundSet(3981), ...span(1005, 32), ...span(2365, 8), ...span(990, 14), 1374, 1375, ...groundSet(4493), ...groundSet(4550), ...span(1037, 26), ...span(2397, 8)],
 };
+
+/**
+ * Tram rails set into a road, from OpenGFX's extra set: OpenTTD's
+ * SPR_TRAMWAY_OVERLAY and the 18 sprites after it, one per road shape in the
+ * order of GetRoadSpriteOffset (road_cmd.cpp), named tram0 to tram18. Their
+ * block in extra-tram-tracks.pnml starts at SPR_TRAMWAY_BASE + 2, and the
+ * overlay is SPR_TRAMWAY_BASE + 4.
+ */
+function readTramOverlays(): Def[] {
+  const text = readFileSync(join(src, 'sprites/extra/extra-tram-tracks.pnml'), 'utf8');
+  const m = text.match(/replacenew\s+ottd_tramway2\(\s*TRAMWAY\s*,\s*"([^"]+)"\s*,\s*2\s*\)\s*\{([^}]*)\}/) ?? fail('no tram tracks in extra-tram-tracks.pnml');
+  return entries(m[2], m[1]).slice(2, 21).map((e) => (Array.isArray(e) ? e : fail('a tram overlay is a recolour sprite')));
+}
 
 // ---------------------------------------------------------------------------
 
@@ -450,6 +468,7 @@ const bridges = readBridges();
 for (const [name, def, remap] of bridges.sprites) sprites.push(cut(def, name, remap));
 
 for (const n of MORE) sprites.push(cut(sprite(n), String(n)));
+readTramOverlays().forEach((def, k) => sprites.push(cut(def, `tram${k}`)));
 for (const [climate, list] of Object.entries(CLIMATE_SPRITES) as [Climate, number[]][]) {
   for (const n of list) sprites.push(cut(CLIMATES[climate].get(n) ?? fail(`${climate} has no sprite ${n}`), `${n}/${climate}`));
   // Water, shimmering as in the temperate set.
@@ -729,6 +748,14 @@ climates and town zones it is built in, and the OpenGFX sprites for its ground
 and building, finished and while being built, with the box OpenTTD sorts the
 building by. The snow, desert, farmland and fence sprites, and the sub-arctic
 and sub-tropical replacements, are OpenGFX's too.
+
+## Streets
+
+The paved town roads, the roads under snow and the level crossings are
+OpenGFX's base sprites. The rails set into the streets (\`tram0\` to
+\`tram18\`) are OpenGFX's tram tracks, from its extra set
+(\`sprites/extra/extra-tram-tracks.pnml\`), one for each shape of road in the
+order of OpenTTD's \`GetRoadSpriteOffset\` (\`src/road_cmd.cpp\`).
 
 ${credits.replace(/^## 6.0 Credits/, '## OpenGFX credits')}`,
 );

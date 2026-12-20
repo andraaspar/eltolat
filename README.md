@@ -69,6 +69,15 @@ beyond the map and leaving again.
 - Houses and dense city buildings can't be built on, terraformed or bridged
   over. Track has to thread through the streets between them, or go under them
   in a tunnel.
+- Paved town streets go further than OpenTTD allows: trains can run along
+  them, in rails set into the road, as long as the track follows the road. A
+  street's road joins the streets next to it, runs on off the map where the
+  level says so or where a gate is, and where it ends it runs straight on to
+  the far edge of its tile, where the town ends. Only one line can run along a
+  street, but lines can cross where streets meet, and a train can cross a
+  straight street on flat land at a level crossing. Streets can't be
+  terraformed, and tunnels and bridges can't start in one, though a bridge
+  can pass over it. Track on a street costs the same as anywhere else.
 - Each level's board and its undo history are kept in the browser, so
   reloading the page (as phones do with tabs left in the background) carries
   on where you left off. The 30 boards played most recently are kept.
@@ -135,7 +144,7 @@ npm run build-sprites -- <OpenGFX checkout> <OpenTTD checkout>  # rebuild the sp
 ## Graphics
 
 The terrain, bare land, snow, desert, farmland, fence, foundation, track,
-tunnel, bridge, house, tree and train sprites come from
+tunnel, bridge, house, road, level crossing, tram track, tree and train sprites come from
 [OpenGFX](https://github.com/OpenTTD/OpenGFX), the free base graphics set for
 OpenTTD, © the OpenGFX team, under the GNU GPL version 2 (see
 `src/assets/opengfx/`). The signals come from OpenTTD's own base graphics
@@ -151,7 +160,11 @@ tunnels and bridge heads look in snow or sand follow OpenTTD's
 `src/clear_cmd.cpp`, `src/rail_cmd.cpp` and `src/tunnelbridge_cmd.cpp`. The
 houses, their ground and their bounding boxes, and which ones a town or a
 city centre builds in each climate, come from OpenTTD's
-`src/table/town_land.h`, written to `src/assets/opengfx/houses.json`. OpenGFX leaves palette entries 1–9 as
+`src/table/town_land.h`, written to `src/assets/opengfx/houses.json`. Streets are drawn as OpenTTD
+draws its paved town roads (`src/road_cmd.cpp`): the road sprite for the shape
+of the road, under snow above the snow line, and OpenTTD's paved level
+crossing where track crosses it. Where trains run along a street, OpenGFX's
+tram tracks (from its extra set) show the rails set into the road. OpenGFX leaves palette entries 1–9 as
 placeholders, so the atlas draws them in OpenTTD's own greys, as the game
 does. The atlas is a palette PNG. To rebuild it:
 
