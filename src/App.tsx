@@ -125,8 +125,10 @@ export function App() {
   /** The board and undo history kept from the last time this level was played, if any. */
   const saved = createMemo(() => loadBoard(game().id, game().level));
   // Both reset whenever the level changes: to the saved board, or a fresh one.
-  const [state, setState] = createSignal<State>(() => saved()?.state ?? fresh(game().level));
-  const [history, setHistory] = createSignal<State[]>(() => saved()?.history ?? []);
+  // They read game() first so that they reset even when saved() doesn't change,
+  // as when neither level has a board saved and it stays null.
+  const [state, setState] = createSignal<State>(() => (game(), saved()?.state ?? fresh(game().level)));
+  const [history, setHistory] = createSignal<State[]>(() => (game(), saved()?.history ?? []));
   /**
    * How far down the land is cut away, to show the tunnels at that height:
    * null for the whole surface. Each step deeper takes off one height step.
