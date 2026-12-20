@@ -136,7 +136,8 @@ Vite + Solid 2 + TypeScript. Needs Node 22.12 or newer.
 npm install
 npm run dev           # dev server
 npm run build         # type-check and build to dist/
-npm run check-levels  # solve every level, verify the solution and run its trains (-- -v to print them)
+npm run solve-levels  # solve the levels and store each solution with its level in levels.ts (-- <name> for some)
+npm run check-levels  # verify each stored solution, run its trains and check the solver still gives it (-- -v to print them)
 npm run build-sprites -- <OpenGFX checkout> <OpenTTD checkout>  # rebuild the sprite atlas
 ```
 
@@ -145,7 +146,8 @@ npm run build-sprites -- <OpenGFX checkout> <OpenTTD checkout>  # rebuild the sp
 - `src/game/terrain.ts`: slopes, rail foundations and terraforming, ported from OpenTTD (no DOM)
 - `src/game/ships.ts`: where the ships for show sail, as a function of time (no DOM)
 - `src/game/sky.ts`: the planes and helicopters that fly over a solved level (no DOM)
-- `src/game/levels.ts`: hand-made levels, with the map legend in `parseLevel`
+- `src/game/levels.ts`: hand-made levels, with the map legend in `parseLevel`, each with the solver's
+  solution stored by `tools/solve-levels.ts`, so the game never solves a hand-made level as it loads
 - `src/draw.ts`: isometric canvas rendering with OpenGFX sprites
 - `src/save.ts`: keeps each level's board and undo history in localStorage
 - `src/assets/opengfx/`: the sprite atlas, made by `tools/build-sprites.ts`, with its licence and credits

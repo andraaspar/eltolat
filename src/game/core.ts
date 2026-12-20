@@ -138,6 +138,21 @@ export interface LevelDef {
   snowLine?: number;
   /** Ships sailing for show, each on the body of water holding its tile: see src/game/ships.ts. */
   ships?: ShipDef[];
+  /**
+   * The solver's answer, worked out ahead of time by `npm run solve-levels`
+   * (see encodeSolution), so the game needn't solve the level as it loads.
+   * It sets the budget unless `budget` does, and "Show a solution" lays it.
+   */
+  solution?: SolutionDef;
+}
+
+/** A solution as stored with a level: see encodeSolution. */
+export interface SolutionDef {
+  cost: number;
+  /** One row per row of tiles, two hex digits per tile: the tile's track mask (see Tracks). */
+  tracks: string[];
+  /** Bridges by the tile indices of their heads. */
+  bridges?: BridgeDef[];
 }
 
 /** OpenTTD's ships: the Yate cargo ship, the MPS oil tanker, the MPS passenger ferry and the Bakewell 300 hovercraft. */
@@ -1334,6 +1349,24 @@ export function solve(lvl: Level): Solution | null {
   if (!best) return null;
   const { tracks, bridges } = builtState(lvl, build(lvl, best.routes));
   return { cost: best.cost, tracks, bridges: [...bridges] };
+}
+
+/** A solution in the form a level stores it. */
+export function encodeSolution(lvl: Level, sol: Solution): SolutionDef {
+  const tracks = Array.from({ length: lvl.h }, (_, y) =>
+    Array.from(sol.tracks.subarray(y * lvl.w, (y + 1) * lvl.w), (m) => m.toString(16).padStart(2, '0')).join(''),
+  );
+  return { cost: sol.cost, tracks, ...(sol.bridges.length ? { bridges: sol.bridges.map(({ a, b }) => ({ a, b })) } : {}) };
+}
+
+/** The solution a level stores, or null if it has none or it doesn't fit the map. */
+export function decodeSolution(lvl: Level, def: SolutionDef | undefined): Solution | null {
+  if (!def || def.tracks.length !== lvl.h || def.tracks.some((row) => !/^(?:[0-9a-f]{2})*$/.test(row) || row.length !== lvl.w * 2)) return null;
+  const tracks = new Uint8Array(lvl.w * lvl.h);
+  def.tracks.forEach((row, y) => {
+    for (let x = 0; x < lvl.w; x++) tracks[y * lvl.w + x] = parseInt(row.slice(x * 2, x * 2 + 2), 16);
+  });
+  return { cost: def.cost, tracks, bridges: (def.bridges ?? []).map(({ a, b }) => ({ a, b })) };
 }
 
 // ---------------------------------------------------------------------------

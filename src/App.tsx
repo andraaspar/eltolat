@@ -8,12 +8,12 @@ import {
   bridgeShape,
   COLORS,
   costOf,
+  decodeSolution,
   FIELD_COST,
   FOUNDATION_COST,
   parseLevel,
   PIECE_COST,
   randomLevel,
-  solve,
   TERRAFORM_COST,
   TREE_COST,
   TUNNEL_COST,
@@ -58,7 +58,8 @@ function loadGame(ref: GameRef): Game {
   }
   const def = LEVELS[ref.index];
   const level = parseLevel(def);
-  const solution = solve(level);
+  // Worked out ahead of time by `npm run solve-levels`.
+  const solution = decodeSolution(level, def.solution);
   return { id: `level-${def.name}`, level, solution, budget: def.budget ?? solution?.cost ?? Infinity };
 }
 

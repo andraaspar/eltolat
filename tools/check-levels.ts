@@ -1,8 +1,10 @@
-// Solves every level and checks the solution against the game's own rules,
+// Checks the solution stored with every level against the game's own rules,
 // then runs its trains for a while: every line's trains must keep getting
-// through, and trains of different lines must never meet.
+// through, and trains of different lines must never meet. It also solves each
+// level afresh: a stored solution the solver no longer gives is out of date
+// (npm run solve-levels stores new ones). Random levels are solved as in the game.
 // Run: npm run check-levels -- [-v] [name]   (a name checks only the levels whose names contain it)
-import { parseLevel, levelProblems, solve, analyze, randomLevel, hasPiece, isTunnel, isBridge, type Level, type Solution } from '../src/game/core.ts';
+import { parseLevel, levelProblems, solve, analyze, randomLevel, decodeSolution, costOf, hasPiece, isTunnel, isBridge, type Level, type Solution } from '../src/game/core.ts';
 import { LEVELS } from '../src/game/levels.ts';
 import { CAR, CARS, pathAt, Traffic } from '../src/game/traffic.ts';
 import { shipViews } from '../src/game/ships.ts';
@@ -93,18 +95,27 @@ for (const def of LEVELS) {
     console.log(`✗ ${def.name}: ${ships}`);
     failed = true;
   }
-  const t0 = performance.now();
-  const sol = solve(lvl);
-  const ms = (performance.now() - t0).toFixed(0);
+  const sol = decodeSolution(lvl, def.solution);
   if (!sol) {
-    console.log(`✗ ${def.name}: no solution found (${ms} ms)`);
+    console.log(`✗ ${def.name}: ${def.solution ? 'the stored solution doesn’t fit the map' : 'no stored solution'}: run npm run solve-levels`);
     failed = true;
     continue;
   }
+  const t0 = performance.now();
+  const fresh = solve(lvl);
+  const ms = (performance.now() - t0).toFixed(0);
+  const state = { tracks: sol.tracks, heights: lvl.heights, bridges: sol.bridges };
+  const stale = !fresh || fresh.cost !== sol.cost || fresh.tracks.some((m, i) => m !== sol.tracks[i]) || JSON.stringify(fresh.bridges) !== JSON.stringify(sol.bridges);
   const traffic = trafficProblem(lvl, sol);
-  const ok = analyze(lvl, { tracks: sol.tracks, heights: lvl.heights, bridges: sol.bridges }, sol.cost).won && !traffic;
+  const wrongCost = costOf(lvl, state).total !== sol.cost;
+  const ok = analyze(lvl, state, sol.cost).won && !traffic && !wrongCost && !stale;
   if (!ok) failed = true;
-  console.log(`${ok ? '✓' : '✗'} ${def.name}: cost ${sol.cost}${bridgeNote(sol)} (${ms} ms)${traffic ? `: ${traffic}` : ''}`);
+  const notes = [
+    wrongCost && `it costs ${costOf(lvl, state).total}, not the ${sol.cost} stored`,
+    stale && `out of date: the solver now gives ${fresh ? `cost ${fresh.cost}${bridgeNote(fresh)}` : 'no solution'} (run npm run solve-levels)`,
+    traffic,
+  ].filter(Boolean);
+  console.log(`${ok ? '✓' : '✗'} ${def.name}: cost ${sol.cost}${bridgeNote(sol)} (solved again in ${ms} ms)${notes.length ? `: ${notes.join('; ')}` : ''}`);
   if (verbose) show(lvl, def.map, sol);
 }
 
