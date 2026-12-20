@@ -16,6 +16,9 @@ beyond the map and leaving again.
   gate's height, otherwise a red ✕ marks the gap. A level can set a gate's
   height with `gateHeights`; by default it is the height of the land there as
   the level starts.
+  A gate's land looks just like the tile next to it on the map: grass, snow
+  as deep as there, desert, the same field, or the street running on, with
+  the track laid over it.
 - Pick a direction (`-` `\` `|` `/`, or keys 1–4) and tap a tile to lay that piece;
   tap it again to take it up. `|` and `-` are corner diagonals: the half of the
   tile you tap picks which one. The dynamite (or right-click) clears a tile.

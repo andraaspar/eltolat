@@ -884,6 +884,46 @@ function drawSkirt(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
 /** Height a gate's block shows at: its own, or where the land is cut away. */
 const gateTop = (g: Gate, cut: number | null) => (cut === null ? g.z : Math.min(g.z, cut));
 
+/** How far either side of the middle of a straight track its ballast reaches, in tiles. */
+const BALLAST = 0.25;
+
+/**
+ * The top of gate g's block, whose tile is (x, y) with its top corner at
+ * (px, py): the ground of the tile next to it on the map (grass, snow as deep
+ * as there, desert, the same field, or the street running on), with the
+ * track's ballast and rails laid over it.
+ */
+function drawGateTop(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, g: Gate, x: number, y: number, px: number, py: number) {
+  const lvl = s.level;
+  const i = g.y * lvl.w + g.x;
+  const z = tileSlope(s.state.heights, lvl.w, g.x, g.y).z;
+  const kind = lvl.terrain[i];
+  const along = (1 << g.dir) | (1 << opp(g.dir));
+  if (kind === '=' && lvl.roads[i] & (1 << g.dir)) {
+    // The street runs on, with the rails set into it.
+    const snow = lvl.climate === 'arctic' && z > lvl.snowLine;
+    sprite(ctx, (snow ? ROAD_SNOW : ROAD_PAVED) + roadOffset(along, SLOPE_FLAT), px, py);
+    sprite(ctx, `tram${roadOffset(along, SLOPE_FLAT)}`, px, py);
+    return;
+  }
+  const field = kind === 'F' ? FIELDS[Math.floor(hash(farmAt(lvl, i), 5) * FIELDS.length)] : null;
+  sprite(ctx, field ?? clearGround(lvl, i, SLOPE_FLAT, z), px, py);
+  // The ballast and rails: the track sprite, cut down to the band along its middle.
+  const look: Look = { climate: lvl.climate, snow: lvl.climate === 'arctic' ? z > lvl.snowLine : isDesert(lvl, i) };
+  const [ox, oy] = MID[g.dir];
+  const side = (k: number): Point => [x + 0.5 - oy * k, y + 0.5 + ox * k];
+  const band = [side(BALLAST), side(-BALLAST)].flatMap(([cx, cy]) => [
+    project(L, cx + ox / 2, cy + oy / 2, g.z),
+    project(L, cx - ox / 2, cy - oy / 2, g.z),
+  ]);
+  ctx.save();
+  ctx.beginPath();
+  for (const k of [0, 1, 3, 2]) ctx.lineTo(...band[k]);
+  ctx.clip();
+  sprite(ctx, railSprite(look, g.dir === 0 || g.dir === 2 ? 1012 : 1011), px, py);
+  ctx.restore();
+}
+
 /** The gate blocks behind the map (front false) or in front of it (front true), back to front. */
 function drawGateBlocks(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, front: boolean) {
   const gates = s.level.gates.filter((g) => (g.dir === 1 || g.dir === 2) === front);
@@ -924,9 +964,7 @@ function drawGateBlocks(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, fron
       sprite(ctx, BARE, px, py);
       continue;
     }
-    const lvl = s.level;
-    const look: Look = { climate: lvl.climate, snow: lvl.climate === 'arctic' ? g.z > lvl.snowLine : isDesert(lvl, g.y * lvl.w + g.x) };
-    sprite(ctx, railSprite(look, g.dir === 0 || g.dir === 2 ? 1012 : 1011), px, py);
+    drawGateTop(ctx, s, L, g, x, y, px, py);
     const [a, b] = PIECES[straightPiece(g.dir)];
     if (s.dashes) drawDashes(ctx, L, [...edgeMid(x, y, a), z], [...edgeMid(x, y, b), z], g.color);
   }
