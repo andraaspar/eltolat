@@ -69,6 +69,9 @@ beyond the map and leaving again.
 - Houses and dense city buildings can't be built on, terraformed or bridged
   over. Track has to thread through the streets between them, or go under them
   in a tunnel.
+- Each level's board and its undo history are kept in the browser, so
+  reloading the page (as phones do with tabs left in the background) carries
+  on where you left off. The 30 boards played most recently are kept.
 - Pinch or scroll to zoom the map, drag to move it.
 - The tree and house buttons (keys T and B) cut trees and cacti down to stumps
   and houses and city buildings down to their foundations, to see the track behind them; tap again to bring
@@ -123,6 +126,7 @@ npm run build-sprites -- <OpenGFX checkout> <OpenTTD checkout>  # rebuild the sp
 - `src/game/terrain.ts`: slopes, rail foundations and terraforming, ported from OpenTTD (no DOM)
 - `src/game/levels.ts`: hand-made levels, with the map legend in `parseLevel`
 - `src/draw.ts`: isometric canvas rendering with OpenGFX sprites
+- `src/save.ts`: keeps each level's board and undo history in localStorage
 - `src/assets/opengfx/`: the sprite atlas, made by `tools/build-sprites.ts`, with its licence and credits
 - `src/Board.tsx`, `src/App.tsx`, `src/Icons.tsx`: UI and its button icons
 

@@ -23,6 +23,7 @@ import {
 import { LEVELS } from './game/levels.ts';
 import { Board, type Tool } from './Board.tsx';
 import { HEADINGS, type Heading } from './draw.ts';
+import { loadBoard, saveBoard } from './save.ts';
 import {
   BridgeIcon,
   CloseIcon,
@@ -108,10 +109,12 @@ function loadProgress(): Record<string, number> {
 export function App() {
   const [ref, setRef] = createSignal<GameRef>(parseHash());
   const game = createMemo(() => loadGame(ref()));
-  // Both reset whenever the level changes.
   const fresh = (lvl: Level): State => ({ tracks: new Uint8Array(lvl.w * lvl.h), heights: lvl.heights.slice(), bridges: [] });
-  const [state, setState] = createSignal<State>(() => fresh(game().level));
-  const [history, setHistory] = createSignal<State[]>(() => (game(), []));
+  /** The board and undo history kept from the last time this level was played, if any. */
+  const saved = createMemo(() => loadBoard(game().id, game().level));
+  // Both reset whenever the level changes: to the saved board, or a fresh one.
+  const [state, setState] = createSignal<State>(() => saved()?.state ?? fresh(game().level));
+  const [history, setHistory] = createSignal<State[]>(() => saved()?.history ?? []);
   /**
    * How far down the land is cut away, to show the tunnels at that height:
    * null for the whole surface. Each step deeper takes off one height step.
@@ -205,6 +208,13 @@ export function App() {
     if (!s) return;
     edit({ tracks: s.tracks.slice(), heights: game().level.heights.slice(), bridges: s.bridges.slice() });
   };
+
+  // Keep the board and its undo history, so a reload (as when a phone drops the
+  // tab in the background) carries on where it left off.
+  createEffect(
+    () => ({ g: game(), state: state(), history: history() }),
+    ({ g, state, history }) => saveBoard(g.id, g.level, { state, history }),
+  );
 
   // Record solved levels (best cost) in localStorage.
   createEffect(
