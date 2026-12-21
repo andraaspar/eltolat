@@ -55,8 +55,10 @@ with, takes the road surface just across the line. The rails set into the
 streets are a single pair, laid as plain track: `rail0` to `rail5` are
 OpenGFX's rail overlays (base sprites 1005 to 1010), and `rail6` to
 `rail9` its rails for slopes, from its extra set
-(`sprites/extra/extra-sloped-tracks.pnml`), with the sleepers taken out,
-the rail heads drawn lighter and their shadows darker.
+(`sprites/extra/extra-sloped-tracks.pnml`), with the sleepers and the
+rails' dark shading taken out, the rails drawn lighter, a dark groove under
+each, and stray pixels and gaps along the rails evened out, so they run as
+smooth lines on the road.
 
 ## Ships and aircraft
 

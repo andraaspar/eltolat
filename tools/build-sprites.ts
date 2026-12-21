@@ -429,17 +429,76 @@ function readSlopedRails(): Def[] {
 }
 /**
  * Takes the sleepers out of a rail overlay, leaving a single pair of rails set
- * into the road: each rail's grey pixels (the sleepers are brown and black),
- * its lit head polished bright and its shadow dark, as the groove beside it.
+ * into the road. Each rail keeps its lit head and the mid grey beside it,
+ * which together run as an unbroken line (the head alone is a pixel a row in
+ * some directions, broken); its darker shading varies from row to row, which
+ * ballast hides but a road would show, so it goes, and a groove one pixel
+ * deep runs along under the rail instead. The rail is polished brighter; on
+ * a slope, where its head and side take turns along it and would look
+ * dashed, it is all head.
  */
-function railsOnly(idx: Uint8Array, _w: number, _h: number, palette: number[][]) {
-  idx.forEach((v, k) => {
+const railsOnly = (sloped: boolean) => (idx: Uint8Array, w: number, h: number, palette: number[][]) => {
+  const rail = idx.map((v) => {
     const [r, , b] = palette[v] ?? [0, 0, 0];
-    idx[k] = v === 0 || b < r || r < 40 ? 0 : r >= 100 ? RAIL_HEAD : r <= 56 ? RAIL_GROOVE : v;
+    return v === 0 || b < r ? 0 : r >= 100 || (sloped && r >= 80) ? RAIL_HEAD : r >= 80 ? RAIL_SIDE : 0;
   });
-}
-/** Polished steel, and the dark groove beside it (palette indices). */
-const RAIL_HEAD = 10, RAIL_GROOVE = 216;
+  // A diagonal rail is a run of a few pixels a row, mostly the same few; a run
+  // with a stray pixel at either end is cut back to the usual run, so the
+  // line runs smooth.
+  const runs: [number, number][] = [];
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < w; i++) {
+      if (!rail[j * w + i] || (i > 0 && rail[j * w + i - 1])) continue;
+      let e = i;
+      while (e + 1 < w && rail[j * w + e + 1]) e++;
+      runs.push([j * w + i, j * w + e + 1]);
+    }
+  }
+  const look = ([a, b]: [number, number]) => String.fromCharCode(...rail.subarray(a, b));
+  const count = new Map<string, number>();
+  for (const r of runs) if (r[1] - r[0] >= 2 && r[1] - r[0] <= 4) count.set(look(r), (count.get(look(r)) ?? 0) + 1);
+  const usual = [...count].sort((x, y) => y[1] - x[1])[0]?.[0];
+  if (usual) {
+    for (const r of runs) {
+      const at = look(r).indexOf(usual);
+      if (at < 0 || r[1] - r[0] === usual.length) continue;
+      rail.fill(0, r[0], r[0] + at);
+      rail.fill(0, r[0] + at + usual.length, r[1]);
+    }
+  }
+  if (sloped) {
+    // On a gentle slope the rail steps down a row a pixel or two late here
+    // and there, leaving a gap between one row's run and the next row's: fill
+    // it, a pixel on to each run (the lower one if there is just one).
+    const rows: [number, number][][] = Array.from({ length: h }, () => []);
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        if (!rail[j * w + i] || (i > 0 && rail[j * w + i - 1])) continue;
+        let e = i;
+        while (e + 1 < w && rail[j * w + e + 1]) e++;
+        rows[j].push([i, e + 1]);
+      }
+    }
+    const fill = (j: number, i: number) => (rail[j * w + i] = RAIL_HEAD);
+    for (let j = 1; j < h; j++) {
+      for (const [ua, ub] of rows[j - 1]) {
+        for (const [la, lb] of rows[j]) {
+          // The upper run ends left of where the lower one starts, or starts right of where it ends.
+          for (const [from, to, upperFirst] of [[ub, la, true], [lb, ua, false]] as const) {
+            const gap = to - from;
+            if (gap < 1 || gap > 2) continue;
+            if (gap === 1) fill(j, from);
+            else if (upperFirst) (fill(j - 1, from), fill(j, from + 1));
+            else (fill(j, from), fill(j - 1, from + 1));
+          }
+        }
+      }
+    }
+  }
+  for (let k = 0; k < w * h; k++) idx[k] = rail[k] || (k >= w && rail[k - w] ? RAIL_GROOVE : 0);
+};
+/** Polished steel, its side, and the dark groove under it (palette indices). */
+const RAIL_HEAD = 10, RAIL_SIDE = 245, RAIL_GROOVE = 216;
 
 /** The white of a paved road's centre line, and the grey it is shaded with. */
 const LINE = 15, LINE_SHADE = 245;
@@ -543,7 +602,7 @@ for (const [name, def, remap] of bridges.sprites) sprites.push(cut(def, name, re
 
 for (const n of MORE) sprites.push(cut(sprite(n), String(n)));
 // Rails set into streets, and the streets and level crossings they run along without their centre line, named number/plain.
-[...span(1005, 6).map(sprite), ...readSlopedRails()].forEach((def, k) => sprites.push(cut(def, `rail${k}`, undefined, railsOnly)));
+[...span(1005, 6).map(sprite), ...readSlopedRails()].forEach((def, k) => sprites.push(cut(def, `rail${k}`, undefined, railsOnly(k >= 6))));
 for (const n of [...span(1313, 19), ...span(1351, 19), 1374, 1375, 1378, 1379]) sprites.push(cut(sprite(n), `${n}/plain`, undefined, withoutCentreLine));
 for (const climate of ['arctic', 'tropic'] as const) {
   for (const n of [1374, 1375]) sprites.push(cut(CLIMATES[climate].get(n) ?? fail(`${climate} has no sprite ${n}`), `${n}/${climate}/plain`, undefined, withoutCentreLine));
@@ -846,8 +905,10 @@ with, takes the road surface just across the line. The rails set into the
 streets are a single pair, laid as plain track: \`rail0\` to \`rail5\` are
 OpenGFX's rail overlays (base sprites 1005 to 1010), and \`rail6\` to
 \`rail9\` its rails for slopes, from its extra set
-(\`sprites/extra/extra-sloped-tracks.pnml\`), with the sleepers taken out,
-the rail heads drawn lighter and their shadows darker.
+(\`sprites/extra/extra-sloped-tracks.pnml\`), with the sleepers and the
+rails' dark shading taken out, the rails drawn lighter, a dark groove under
+each, and stray pixels and gaps along the rails evened out, so they run as
+smooth lines on the road.
 
 ## Ships and aircraft
 
