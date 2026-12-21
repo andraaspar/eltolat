@@ -1453,15 +1453,29 @@ function vehicleSprite(first: number, dir: number, variant: number): string {
   return `${first + dir}${list[variant % list.length]}`;
 }
 
+/**
+ * Where a ship's sprite is anchored, from the ship, in tiles, for each of its
+ * 8 views: OpenTTD draws a ship at the far corner of its box (x_offs and
+ * y_offs in Ship::UpdateDeltaXY, in 16ths of a tile, its x being our y), and
+ * the sprites' offsets count from there. A ship heading along a tile edge
+ * lies a whole tile long, so drawn from the ship itself it would sail a
+ * tile off to one side.
+ */
+const SHIP_ANCHOR: Point[] = [0, 1, 2, 3, 4, 5, 6, 7].map((dir) =>
+  dir === 1 || dir === 5 ? [-3 / 16, -1] : dir === 3 || dir === 7 ? [-1, -3 / 16] : [-3 / 16, -3 / 16],
+);
+
 function shipThings(ctx: CanvasRenderingContext2D, L: Layout, s: Scene, out: Thing[]) {
   const { level: lvl } = s;
   for (const ship of s.ships) {
     const x = Math.min(lvl.w - 1, Math.max(0, Math.floor(ship.x))), y = Math.min(lvl.h - 1, Math.max(0, Math.floor(ship.y)));
     if (isCut(lvl, s.state.heights, s.cut, x, y)) continue;
-    const name = vehicleSprite(SHIP_SPRITES[ship.kind], direction(ship.dx, ship.dy), ship.variant);
+    const dir = direction(ship.dx, ship.dy);
+    const name = vehicleSprite(SHIP_SPRITES[ship.kind], dir, ship.variant);
     const l = Math.hypot(ship.dx, ship.dy) || 1;
     const hx = (Math.abs(ship.dx) / l) * 0.4 + 0.12, hy = (Math.abs(ship.dy) / l) * 0.4 + 0.12;
-    out.push(thing(ctx, L, name, [ship.x, ship.y, ship.z], [ship.x - hx, ship.x + hx, ship.y - hy, ship.y + hy, ship.z, ship.z + LOW_HEIGHT], ship.alpha));
+    const [ax, ay] = SHIP_ANCHOR[dir];
+    out.push(thing(ctx, L, name, [ship.x + ax, ship.y + ay, ship.z], [ship.x - hx, ship.x + hx, ship.y - hy, ship.y + hy, ship.z, ship.z + LOW_HEIGHT], ship.alpha));
   }
 }
 
