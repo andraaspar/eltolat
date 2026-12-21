@@ -584,6 +584,35 @@ function cut(def: Def, name: string, remap: Map<number, number> = new Map(), edi
   return { name, w, h, ox, oy, rgba };
 }
 
+/**
+ * OpenTTD's radio tower blinking (DoPaletteAnimations in src/palette.cpp),
+ * which also flashes the lights of a barred level crossing: palette 239 and
+ * 240 are red, bright, half or dark, one pair of lamps lit while the other
+ * is out. BLINK_STEPS are the steps it goes through, as the brightness (an
+ * index into BLINK_RED) of 239 and of 240.
+ */
+const BLINK_LAMPS = [239, 240];
+const BLINK_RED = [255, 128, 20];
+const BLINK_STEPS: [number, number][] = [[0, 1], [0, 2], [1, 0], [2, 0]];
+
+/** Cuts a sprite with flashing lamps, in one step of the blinking. */
+function cutFlashing(def: Def, name: string, lit: [number, number], edit?: (idx: Uint8Array, w: number, h: number, palette: number[][]) => void): Sprite {
+  let lamps = new Uint8Array();
+  const s = cut(def, name, undefined, (idx, w, h, palette) => {
+    edit?.(idx, w, h, palette);
+    lamps = idx.slice();
+  });
+  let found = 0;
+  lamps.forEach((v, k) => {
+    const n = BLINK_LAMPS.indexOf(v);
+    if (n < 0) return;
+    s.rgba.set([BLINK_RED[lit[n]], 0, 0, 255], k * 4);
+    found |= 1 << n;
+  });
+  if (found !== 3) fail(`${name} has no flashing lamps`);
+  return s;
+}
+
 const sprites: Sprite[] = [];
 for (const def of PLAIN) sprites.push(cut(def, String(def[0])));
 for (const [name, ...rest] of EXTRA) sprites.push(cut([0, ...rest], name));
@@ -606,6 +635,18 @@ for (const n of MORE) sprites.push(cut(sprite(n), String(n)));
 for (const n of [...span(1313, 19), ...span(1351, 19), 1374, 1375, 1378, 1379]) sprites.push(cut(sprite(n), `${n}/plain`, undefined, withoutCentreLine));
 for (const climate of ['arctic', 'tropic'] as const) {
   for (const n of [1374, 1375]) sprites.push(cut(CLIMATES[climate].get(n) ?? fail(`${climate} has no sprite ${n}`), `${n}/${climate}/plain`, undefined, withoutCentreLine));
+}
+// Level crossings with their lights flashing, while a train comes: OpenTTD's barred crossings (crossing + 2),
+// paved and under snow, in each climate, with and without the centre line, in each step of the blinking.
+for (const n of [1376, 1377, 1380, 1381]) {
+  const defs: [Def, string][] = [[sprite(n), String(n)]];
+  if (n < 1380) for (const climate of ['arctic', 'tropic'] as const) defs.push([CLIMATES[climate].get(n) ?? fail(`${climate} has no sprite ${n}`), `${n}/${climate}`]);
+  for (const [def, name] of defs) {
+    BLINK_STEPS.forEach((lit, f) => {
+      sprites.push(cutFlashing(def, `${name}/lit${f}`, lit));
+      sprites.push(cutFlashing(def, `${name}/plain/lit${f}`, lit, withoutCentreLine));
+    });
+  }
 }
 for (const [climate, list] of Object.entries(CLIMATE_SPRITES) as [Climate, number[]][]) {
   for (const n of list) sprites.push(cut(CLIMATES[climate].get(n) ?? fail(`${climate} has no sprite ${n}`), `${n}/${climate}`));

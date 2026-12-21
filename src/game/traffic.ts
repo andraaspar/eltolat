@@ -202,6 +202,8 @@ export interface TrainView {
   seed: number;
   points: PathPoint[];
   cum: number[];
+  /** The piece (tile * 6 + piece) each stretch between two points runs along, or -1. */
+  pieces: number[];
   /** Distance of the back of the train along its line. */
   tail: number;
 }
@@ -298,7 +300,7 @@ export class Traffic {
   get trainViews(): TrainView[] {
     return this.trains
       .filter((t) => t.running)
-      .map((t) => ({ color: t.line.color, seed: t.line.seed, points: t.line.path.points, cum: t.line.cum, tail: t.head - TRAIN_LENGTH }));
+      .map((t) => ({ color: t.line.color, seed: t.line.seed, points: t.line.path.points, cum: t.line.cum, pieces: t.line.path.pieces, tail: t.head - TRAIN_LENGTH }));
   }
 
   /** Every signal: green where the stretch behind it is free or held by its own line's train. */

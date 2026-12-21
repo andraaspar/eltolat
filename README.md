@@ -78,7 +78,8 @@ beyond the map and leaving again.
   level says so or where a gate is, and where it ends it runs straight on to
   the far edge of its tile, where the town ends. Only one line can run along a
   street, but lines can cross where streets meet, and a train can cross a
-  straight street on flat land at a level crossing. Streets can't be
+  straight street on flat land at a level crossing, whose red lights flash
+  from just before a train reaches it until its last car has left. Streets can't be
   terraformed, and tunnels and bridges can't start in one, though a bridge
   can pass over it. Track on a street costs the same as anywhere else.
 - Each level's board and its undo history are kept in the browser, so
@@ -179,7 +180,10 @@ city centre builds in each climate, come from OpenTTD's
 `src/table/town_land.h`, written to `src/assets/opengfx/houses.json`. Streets are drawn as OpenTTD
 draws its paved town roads (`src/road_cmd.cpp`): the road sprite for the shape
 of the road, under snow above the snow line, and OpenTTD's paved level
-crossing where track crosses it. Where trains run along a street, a single
+crossing where track crosses it, barred while a train crosses, with its
+lights flashing as OpenTTD's palette animation flashes them (the radio tower
+blinking in `src/palette.cpp`, palette entries 239 and 240), cut in each step
+of the blinking. Where trains run along a street, a single
 pair of rails is set into the road, laid as plain track is, and the road loses
 its centre line, as on a one-way street: OpenGFX's rail overlays, and its rails
 for slopes (from its extra set), with the sleepers taken out. OpenGFX leaves palette entries 1–9 as

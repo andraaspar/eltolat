@@ -76,7 +76,7 @@ import {
   type Corner,
   type Heights,
 } from './game/terrain.ts';
-import { CAR, CARS, pathAt, type SignalView, type TrainView } from './game/traffic.ts';
+import { CAR, CARS, pathAt, TRAIN_LENGTH, type SignalView, type TrainView } from './game/traffic.ts';
 import type { ShipView } from './game/ships.ts';
 import type { AircraftView } from './game/sky.ts';
 import atlasUrl from './assets/opengfx/sprites.png';
@@ -578,6 +578,35 @@ function junctionGround(bits: number) {
 
 // Streets: OpenTTD's paved town roads, with rails set into them where trains run along them.
 
+/**
+ * A level crossing's lights flash from when a train is this far from it, in
+ * tiles (a little under a second at full speed), until its last car has left.
+ */
+const CROSSING_WARN = 1.5;
+
+/** The pieces (tile * 6 + piece) a train is on or coming up to, whose level crossings flash. */
+function flashingPieces(trains: TrainView[]): Set<number> {
+  const out = new Set<number>();
+  for (const t of trains) {
+    const head = t.tail + TRAIN_LENGTH;
+    t.pieces.forEach((k, n) => {
+      if (k >= 0 && t.cum[n] < head + CROSSING_WARN && t.cum[n + 1] > t.tail) out.add(k);
+    });
+  }
+  return out;
+}
+
+/**
+ * The step of OpenTTD's radio tower blinking, which flashes a barred
+ * crossing's lights (the sprites' lit0 to lit3): its counter goes round in
+ * 32 game ticks of 27 ms, one pair of lamps lit for half of them and the
+ * other for the other half, with a moment at half brightness between.
+ */
+function blinkStep(time: number) {
+  const k = Math.floor((time / (32 * 0.027)) * 32) % 32;
+  return k < 3 ? 0 : k < 14 ? 1 : k < 16 ? 0 : k < 19 ? 2 : k < 30 ? 3 : 2;
+}
+
 /** OpenTTD's road bit for each game direction: N is its NE edge, E its SE, S its SW and W its NW. */
 const ROAD_BIT = [8, 4, 2, 1];
 /** OpenTTD's GetRoadSpriteOffset on flat land, by road bits; on a slope, by the slope. */
@@ -623,17 +652,22 @@ function drawStreetRails(ctx: CanvasRenderingContext2D, bits: number, s: number,
  * A street tile: the paved road, or a level crossing where track crosses it,
  * and rails set into the road where track runs along it, which takes the
  * road's centre line away, as on a one-way street. As OpenTTD, roads above
- * the snow line lie under snow. (px, py) is the tile's top corner.
+ * the snow line lie under snow, and a crossing is barred, its red lights
+ * flashing, while a train is on it or coming up to it. (px, py) is the
+ * tile's top corner; blink is the step of the flashing, or -1 if not barred.
  */
-function drawStreetTile(ctx: CanvasRenderingContext2D, lvl: Level, i: number, px: number, py: number, s: number, z: number, mask: number) {
+function drawStreetTile(ctx: CanvasRenderingContext2D, lvl: Level, i: number, px: number, py: number, s: number, z: number, mask: number, flashing: Set<number>, blink: number) {
   const road = lvl.roads[i];
   const snow = lvl.climate === 'arctic' && z > lvl.snowLine;
   let across = -1;
   for (const p of [0, 1]) if (hasPiece(mask, p) && !(road & (1 << PIECES[p][0]))) across = p;
   const along = across >= 0 ? mask & ~(1 << across) : mask;
   if (across >= 0) {
-    const crossing = snow ? CROSSING_SNOW + across : climateSprite(lvl.climate, CROSSING_PAVED + across);
-    sprite(ctx, along ? `${crossing}/plain` : crossing, px, py);
+    const barred = flashing.has(i * 6 + across);
+    // OpenTTD's barred crossing is the next sprite but one; the paved ones are in every climate's colours.
+    const n = (snow ? CROSSING_SNOW : CROSSING_PAVED) + across + (barred ? 2 : 0);
+    const climate = snow || lvl.climate === 'temperate' ? '' : `/${lvl.climate}`;
+    sprite(ctx, `${n}${climate}${along ? '/plain' : ''}${barred ? `/lit${blink}` : ''}`, px, py);
   } else sprite(ctx, streetSprite(snow, roadOffset(road, s), along !== 0), px, py);
   drawStreetRails(ctx, maskToBits(along), s, px, py);
 }
@@ -782,6 +816,7 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
   const { tracks, heights: H } = state;
   const water = `${WATER}${lvl.climate === 'temperate' ? '' : `/${lvl.climate}`}/${Math.floor(s.time * 2.5) % 5}`;
   const V = cutHeights(H, cut);
+  const flashing = flashingPieces(s.trains), blink = blinkStep(s.time);
   // Tunnels at the height the land is cut down to, by tile.
   const shown = new Map<number, Tunnel>();
   for (const t of analysis.tunnels.values()) if (t.z === cut) for (const i of t.tiles) shown.set(i, t);
@@ -823,7 +858,7 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
       }
       const mask = tracks[i];
       if (kind === '=') {
-        drawStreetTile(ctx, lvl, i, px, py, t.s, t.z, mask);
+        drawStreetTile(ctx, lvl, i, px, py, t.s, t.z, mask, flashing, blink);
         for (let p = 0; p < 6; p++) {
           const color = hasPiece(mask, p) && s.dashes && pieceColor(analysis.pieceColors.get(i * 6 + p), s.time);
           if (color) drawDashes(ctx, L, ...pieceEnds(lvl, H, x, y, p), color);
