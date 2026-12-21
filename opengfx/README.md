@@ -25,7 +25,7 @@ base graphics, `media/baseset/openttd/signals.png`, with the offsets from
 `signals.nfo` next to it: "Pre-signal, semaphore, and PBS graphics by Michael
 Blunck". OpenTTD is free software under the GNU General Public License version 2.
 
-Source: https://github.com/OpenTTD/OpenTTD, commit f541b67a9d811857728b677e1b2803284f55e9db.
+Source: https://github.com/OpenTTD/OpenTTD, commit ee991203d409a67a68451bc483b2cfb2ccdf023e.
 
 ## Bridges
 
