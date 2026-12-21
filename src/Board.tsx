@@ -49,9 +49,12 @@ interface Props {
 
 /** Pointer travel, in CSS pixels, past which a press is a pan, not a tap. */
 const TAP_SLOP = { mouse: 5, touch: 12 };
-const MAX_ZOOM = 4;
-/** Screen pixels per sprite pixel past which zooming in stops, on large screens. */
-const MAX_SCALE = 6;
+/**
+ * Screen pixels per sprite pixel past which zooming in stops: far enough to
+ * fill the screen with a few sprite pixels, short of where canvas coordinates
+ * lose precision.
+ */
+const MAX_SCALE = 1000;
 /** Seconds a tap with the bridge tool on a touch screen stays drawn, fading out. */
 const FLASH_TIME = 1.2;
 
@@ -195,8 +198,8 @@ export function Board(props: Props) {
     };
   }
 
-  /** How far zoom can go: up to MAX_ZOOM, less where the fitted map is already large. */
-  const maxZoom = () => Math.max(1.5, Math.min(MAX_ZOOM, MAX_SCALE / frame().fit));
+  /** How far zoom can go: until a sprite pixel is MAX_SCALE screen pixels wide. */
+  const maxZoom = () => Math.max(1.5, MAX_SCALE / frame().fit);
   const clampZoom = (z: number) => Math.min(maxZoom(), Math.max(1, z));
 
   function setCamera(z: number, center: Pt) {
