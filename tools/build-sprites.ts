@@ -414,16 +414,57 @@ const CLIMATE_SPRITES: Record<Climate, number[]> = {
 };
 
 /**
- * Tram rails set into a road, from OpenGFX's extra set: OpenTTD's
- * SPR_TRAMWAY_OVERLAY and the 18 sprites after it, one per road shape in the
- * order of GetRoadSpriteOffset (road_cmd.cpp), named tram0 to tram18. Their
- * block in extra-tram-tracks.pnml starts at SPR_TRAMWAY_BASE + 2, and the
- * overlay is SPR_TRAMWAY_BASE + 4.
+ * Rails set into a street: a single pair of rails, as plain track has, with
+ * the sleepers left out so the road shows between them. On flat land they are
+ * OpenTTD's rail overlays (1005 to 1010, one per track bit: X, Y, upper,
+ * lower, right, left), named rail0 to rail5; on a slope, OpenGFX's sloped
+ * rails from its extra set (OpenTTD's SPR_TRACKS_FOR_SLOPES_RAIL_BASE, the
+ * first 4 of sprites/extra/extra-sloped-tracks.pnml, for slopes NE, SE, SW
+ * and NW), named rail6 to rail9.
  */
-function readTramOverlays(): Def[] {
-  const text = readFileSync(join(src, 'sprites/extra/extra-tram-tracks.pnml'), 'utf8');
-  const m = text.match(/replacenew\s+ottd_tramway2\(\s*TRAMWAY\s*,\s*"([^"]+)"\s*,\s*2\s*\)\s*\{([^}]*)\}/) ?? fail('no tram tracks in extra-tram-tracks.pnml');
-  return entries(m[2], m[1]).slice(2, 21).map((e) => (Array.isArray(e) ? e : fail('a tram overlay is a recolour sprite')));
+function readSlopedRails(): Def[] {
+  const text = readFileSync(join(src, 'sprites/extra/extra-sloped-tracks.pnml'), 'utf8');
+  const m = text.match(/replacenew\s*\(\s*SLOPED_RAILS\s*,\s*"([^"]+)"\s*\)\s*\{([^}]*)\}/) ?? fail('no sloped rails in extra-sloped-tracks.pnml');
+  return entries(m[2], m[1]).slice(0, 4).map((e) => (Array.isArray(e) ? e : fail('a sloped rail is a recolour sprite')));
+}
+/**
+ * Takes the sleepers out of a rail overlay, leaving a single pair of rails set
+ * into the road: each rail's grey pixels (the sleepers are brown and black),
+ * its lit head polished bright and its shadow dark, as the groove beside it.
+ */
+function railsOnly(idx: Uint8Array, _w: number, _h: number, palette: number[][]) {
+  idx.forEach((v, k) => {
+    const [r, , b] = palette[v] ?? [0, 0, 0];
+    idx[k] = v === 0 || b < r || r < 40 ? 0 : r >= 100 ? RAIL_HEAD : r <= 56 ? RAIL_GROOVE : v;
+  });
+}
+/** Polished steel, and the dark groove beside it (palette indices). */
+const RAIL_HEAD = 10, RAIL_GROOVE = 216;
+
+/** The white of a paved road's centre line, and the grey it is shaded with. */
+const LINE = 15, LINE_SHADE = 245;
+/**
+ * Takes the centre line off a paved road, as for a one-way street: each pixel
+ * of the line, and of its shading, takes the road surface just above or below
+ * it, across the line.
+ */
+function withoutCentreLine(idx: Uint8Array, w: number, h: number) {
+  const at = (i: number, j: number) => (i >= 0 && i < w && j >= 0 && j < h ? idx[j * w + i] : 0);
+  const line = new Set<number>();
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < w; i++) {
+      if (at(i, j) !== LINE) continue;
+      line.add(j * w + i);
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (at(i + di, j + dj) === LINE_SHADE) line.add((j + dj) * w + i + di);
+    }
+  }
+  const road = (k: number) => idx[k] !== 0 && !line.has(k);
+  const fill = new Map<number, number>();
+  for (const k of line) {
+    const from = [-2, 2, -3, 3, -1, 1].map((d) => k + d * w).find((n) => n >= 0 && n < w * h && road(n));
+    fill.set(k, from === undefined ? idx[k] : idx[from]);
+  }
+  for (const [k, v] of fill) idx[k] = v;
 }
 
 // ---------------------------------------------------------------------------
@@ -467,18 +508,19 @@ const OTTD_PALETTE = [...readFileSync(join(openttd, 'src/table/palettes.h'), 'ut
   .map((m) => [Number(m[1]), Number(m[2]), Number(m[3])]);
 const colourOf = (img: Indexed, idx: number) => (idx >= 1 && idx <= 9 ? OTTD_PALETTE[idx - 1] : img.palette[idx]);
 
-function cut(def: Def, name: string, remap: Map<number, number> = new Map()): Sprite {
+/** Cuts def's rectangle; edit, if given, may change its palette indices first (0 is transparent). */
+function cut(def: Def, name: string, remap: Map<number, number> = new Map(), edit?: (idx: Uint8Array, w: number, h: number, palette: number[][]) => void): Sprite {
   const [, file, x, y, w, h, ox, oy] = def;
   const img = load(file);
+  const idx = new Uint8Array(w * h);
+  for (let j = 0; j < h; j++) idx.set(img.data.subarray((y + j) * img.w + x, (y + j) * img.w + x + w), j * w);
+  edit?.(idx, w, h, img.palette);
   const rgba = new Uint8Array(w * h * 4);
-  for (let j = 0; j < h; j++) {
-    for (let i = 0; i < w; i++) {
-      const idx = img.data[(y + j) * img.w + x + i];
-      if (idx === 0) continue; // index 0 is transparent
-      const to = remap.get(idx);
-      const [r, g, b] = colourOf(img, to ?? idx);
-      rgba.set([r, g, b, 255], (j * w + i) * 4);
-    }
+  for (let k = 0; k < w * h; k++) {
+    if (idx[k] === 0) continue; // index 0 is transparent
+    const to = remap.get(idx[k]);
+    const [r, g, b] = colourOf(img, to ?? idx[k]);
+    rgba.set([r, g, b, 255], k * 4);
   }
   return { name, w, h, ox, oy, rgba };
 }
@@ -500,7 +542,12 @@ const bridges = readBridges();
 for (const [name, def, remap] of bridges.sprites) sprites.push(cut(def, name, remap));
 
 for (const n of MORE) sprites.push(cut(sprite(n), String(n)));
-readTramOverlays().forEach((def, k) => sprites.push(cut(def, `tram${k}`)));
+// Rails set into streets, and the streets and level crossings they run along without their centre line, named number/plain.
+[...span(1005, 6).map(sprite), ...readSlopedRails()].forEach((def, k) => sprites.push(cut(def, `rail${k}`, undefined, railsOnly)));
+for (const n of [...span(1313, 19), ...span(1351, 19), 1374, 1375, 1378, 1379]) sprites.push(cut(sprite(n), `${n}/plain`, undefined, withoutCentreLine));
+for (const climate of ['arctic', 'tropic'] as const) {
+  for (const n of [1374, 1375]) sprites.push(cut(CLIMATES[climate].get(n) ?? fail(`${climate} has no sprite ${n}`), `${n}/${climate}/plain`, undefined, withoutCentreLine));
+}
 for (const [climate, list] of Object.entries(CLIMATE_SPRITES) as [Climate, number[]][]) {
   for (const n of list) sprites.push(cut(CLIMATES[climate].get(n) ?? fail(`${climate} has no sprite ${n}`), `${n}/${climate}`));
   // Water, shimmering as in the temperate set.
@@ -747,8 +794,9 @@ writeFileSync(
 \`sprites.png\` holds sprites cut from [OpenGFX](https://github.com/OpenTTD/OpenGFX),
 the free base graphics set for OpenTTD, by \`tools/build-sprites.ts\`. Some are
 recoloured (train company colours, water shimmer, and bridges with OpenGFX's
-own recolour sprites, as OpenTTD recolours them); nothing else is
-changed. \`sprites.json\` gives each sprite's rectangle in the atlas and its
+own recolour sprites, as OpenTTD recolours them), and the streets that rails
+run along, and those rails, are edited as described under Streets; nothing
+else is changed. \`sprites.json\` gives each sprite's rectangle in the atlas and its
 offset, keyed by its OpenGFX sprite number; foundations from OpenGFX's extra
 set, which have no base sprite number, are named in \`tools/build-sprites.ts\`.
 
@@ -791,10 +839,15 @@ and sub-tropical replacements, are OpenGFX's too.
 ## Streets
 
 The paved town roads, the roads under snow and the level crossings are
-OpenGFX's base sprites. The rails set into the streets (\`tram0\` to
-\`tram18\`) are OpenGFX's tram tracks, from its extra set
-(\`sprites/extra/extra-tram-tracks.pnml\`), one for each shape of road in the
-order of OpenTTD's \`GetRoadSpriteOffset\` (\`src/road_cmd.cpp\`).
+OpenGFX's base sprites. Where rails run along a street, its road and level
+crossing are drawn without their centre line, as on a one-way street
+(\`<sprite>/plain\`): each pixel of the line, and of the grey it is shaded
+with, takes the road surface just across the line. The rails set into the
+streets are a single pair, laid as plain track: \`rail0\` to \`rail5\` are
+OpenGFX's rail overlays (base sprites 1005 to 1010), and \`rail6\` to
+\`rail9\` its rails for slopes, from its extra set
+(\`sprites/extra/extra-sloped-tracks.pnml\`), with the sleepers taken out,
+the rail heads drawn lighter and their shadows darker.
 
 ## Ships and aircraft
 

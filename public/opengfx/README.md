@@ -3,8 +3,9 @@
 `sprites.png` holds sprites cut from [OpenGFX](https://github.com/OpenTTD/OpenGFX),
 the free base graphics set for OpenTTD, by `tools/build-sprites.ts`. Some are
 recoloured (train company colours, water shimmer, and bridges with OpenGFX's
-own recolour sprites, as OpenTTD recolours them); nothing else is
-changed. `sprites.json` gives each sprite's rectangle in the atlas and its
+own recolour sprites, as OpenTTD recolours them), and the streets that rails
+run along, and those rails, are edited as described under Streets; nothing
+else is changed. `sprites.json` gives each sprite's rectangle in the atlas and its
 offset, keyed by its OpenGFX sprite number; foundations from OpenGFX's extra
 set, which have no base sprite number, are named in `tools/build-sprites.ts`.
 
@@ -47,10 +48,15 @@ and sub-tropical replacements, are OpenGFX's too.
 ## Streets
 
 The paved town roads, the roads under snow and the level crossings are
-OpenGFX's base sprites. The rails set into the streets (`tram0` to
-`tram18`) are OpenGFX's tram tracks, from its extra set
-(`sprites/extra/extra-tram-tracks.pnml`), one for each shape of road in the
-order of OpenTTD's `GetRoadSpriteOffset` (`src/road_cmd.cpp`).
+OpenGFX's base sprites. Where rails run along a street, its road and level
+crossing are drawn without their centre line, as on a one-way street
+(`<sprite>/plain`): each pixel of the line, and of the grey it is shaded
+with, takes the road surface just across the line. The rails set into the
+streets are a single pair, laid as plain track: `rail0` to `rail5` are
+OpenGFX's rail overlays (base sprites 1005 to 1010), and `rail6` to
+`rail9` its rails for slopes, from its extra set
+(`sprites/extra/extra-sloped-tracks.pnml`), with the sleepers taken out,
+the rail heads drawn lighter and their shadows darker.
 
 ## Ships and aircraft
 

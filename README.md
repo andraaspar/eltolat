@@ -179,8 +179,10 @@ city centre builds in each climate, come from OpenTTD's
 `src/table/town_land.h`, written to `src/assets/opengfx/houses.json`. Streets are drawn as OpenTTD
 draws its paved town roads (`src/road_cmd.cpp`): the road sprite for the shape
 of the road, under snow above the snow line, and OpenTTD's paved level
-crossing where track crosses it. Where trains run along a street, OpenGFX's
-tram tracks (from its extra set) show the rails set into the road. OpenGFX leaves palette entries 1–9 as
+crossing where track crosses it. Where trains run along a street, a single
+pair of rails is set into the road, laid as plain track is, and the road loses
+its centre line, as on a one-way street: OpenGFX's rail overlays, and its rails
+for slopes (from its extra set), with the sleepers taken out. OpenGFX leaves palette entries 1–9 as
 placeholders, so the atlas draws them in OpenTTD's own greys, as the game
 does. The atlas is a palette PNG. To rebuild it:
 

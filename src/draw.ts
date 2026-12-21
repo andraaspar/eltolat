@@ -597,21 +597,45 @@ function roadOffset(dirs: number, s: number): number {
 }
 
 /**
+ * Rails set into a street, by track bit on flat land (rail0 to rail5, in the
+ * order of OVERLAY), and by slope (rail6 to rail9): a single pair, laid as
+ * plain track, so the line runs on straight from track off the street.
+ */
+const STREET_RAIL: Record<number, string> = { [TRACK_X]: 'rail0', [TRACK_Y]: 'rail1', [TRACK_UPPER]: 'rail2', [TRACK_LOWER]: 'rail3', [TRACK_RIGHT]: 'rail4', [TRACK_LEFT]: 'rail5' };
+const STREET_RAIL_SLOPED: Record<number, string> = { [SLOPE_NE]: 'rail6', [SLOPE_SE]: 'rail7', [SLOPE_SW]: 'rail8', [SLOPE_NW]: 'rail9' };
+
+/** The paved road for road sprite offset k, under snow or not, without its centre line where rails run along it. */
+const streetSprite = (snow: boolean, k: number, rails: boolean) => {
+  const n = (snow ? ROAD_SNOW : ROAD_PAVED) + k;
+  return rails ? `${n}/plain` : n;
+};
+
+/** The rails of track bits `bits` set into a street on slope s. */
+function drawStreetRails(ctx: CanvasRenderingContext2D, bits: number, s: number, px: number, py: number) {
+  if (s !== SLOPE_FLAT) {
+    if (bits && STREET_RAIL_SLOPED[s]) sprite(ctx, STREET_RAIL_SLOPED[s], px, py);
+    return;
+  }
+  for (const b of [TRACK_X, TRACK_Y, TRACK_UPPER, TRACK_LOWER, TRACK_LEFT, TRACK_RIGHT]) if (bits & b) sprite(ctx, STREET_RAIL[b], px, py);
+}
+
+/**
  * A street tile: the paved road, or a level crossing where track crosses it,
- * and rails set into the road where track runs along it. As OpenTTD, roads
- * above the snow line lie under snow. (px, py) is the tile's top corner.
+ * and rails set into the road where track runs along it, which takes the
+ * road's centre line away, as on a one-way street. As OpenTTD, roads above
+ * the snow line lie under snow. (px, py) is the tile's top corner.
  */
 function drawStreetTile(ctx: CanvasRenderingContext2D, lvl: Level, i: number, px: number, py: number, s: number, z: number, mask: number) {
   const road = lvl.roads[i];
   const snow = lvl.climate === 'arctic' && z > lvl.snowLine;
   let across = -1;
   for (const p of [0, 1]) if (hasPiece(mask, p) && !(road & (1 << PIECES[p][0]))) across = p;
-  if (across >= 0) sprite(ctx, snow ? CROSSING_SNOW + across : climateSprite(lvl.climate, CROSSING_PAVED + across), px, py);
-  else sprite(ctx, (snow ? ROAD_SNOW : ROAD_PAVED) + roadOffset(road, s), px, py);
-  for (let p = 0; p < 6; p++) {
-    if (p === across || !hasPiece(mask, p)) continue;
-    sprite(ctx, `tram${roadOffset((1 << PIECES[p][0]) | (1 << PIECES[p][1]), s)}`, px, py);
-  }
+  const along = across >= 0 ? mask & ~(1 << across) : mask;
+  if (across >= 0) {
+    const crossing = snow ? CROSSING_SNOW + across : climateSprite(lvl.climate, CROSSING_PAVED + across);
+    sprite(ctx, along ? `${crossing}/plain` : crossing, px, py);
+  } else sprite(ctx, streetSprite(snow, roadOffset(road, s), along !== 0), px, py);
+  drawStreetRails(ctx, maskToBits(along), s, px, py);
 }
 
 /** Cheap deterministic noise per tile, for picking trees and houses. */
@@ -902,8 +926,8 @@ function drawGateTop(ctx: CanvasRenderingContext2D, s: Scene, L: Layout, g: Gate
   if (kind === '=' && lvl.roads[i] & (1 << g.dir)) {
     // The street runs on, with the rails set into it.
     const snow = lvl.climate === 'arctic' && z > lvl.snowLine;
-    sprite(ctx, (snow ? ROAD_SNOW : ROAD_PAVED) + roadOffset(along, SLOPE_FLAT), px, py);
-    sprite(ctx, `tram${roadOffset(along, SLOPE_FLAT)}`, px, py);
+    sprite(ctx, streetSprite(snow, roadOffset(along, SLOPE_FLAT), true), px, py);
+    drawStreetRails(ctx, g.dir % 2 === 0 ? TRACK_X : TRACK_Y, SLOPE_FLAT, px, py); // N-S or E-W
     return;
   }
   const field = kind === 'F' ? FIELDS[Math.floor(hash(farmAt(lvl, i), 5) * FIELDS.length)] : null;
