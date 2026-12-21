@@ -6,7 +6,7 @@
 // Run: npm run check-levels -- [-v] [name]   (a name checks only the levels whose names contain it)
 import { parseLevel, levelProblems, solve, analyze, randomLevel, decodeSolution, costOf, hasPiece, isTunnel, isBridge, type Level, type Solution } from '../src/game/core.ts';
 import { LEVELS } from '../src/game/levels.ts';
-import { CAR, CARS, pathAt, Traffic } from '../src/game/traffic.ts';
+import { CAR, CARS, MAX_SPEED, pathAt, Traffic } from '../src/game/traffic.ts';
 import { shipViews } from '../src/game/ships.ts';
 
 const GLYPH = ['│', '─', '└', '┌', '┐', '┘'];
@@ -58,11 +58,12 @@ function trafficProblem(lvl: Level, sol: Solution, secs = 240): string | null {
   const traffic = new Traffic();
   traffic.sync(lvl, a);
   const dt = 1 / 30;
-  const runs = new Map<string, number>(), last = new Map<string, number>();
+  const runs = new Map<string, number>(), last = new Map<string, number>(), length = new Map<string, number>();
   for (let k = 0; k < secs / dt; k++) {
     traffic.step(dt);
     const trains = traffic.trainViews;
     for (const t of trains) {
+      length.set(t.color, t.cum[t.cum.length - 1]);
       if (t.tail < (last.get(t.color) ?? Infinity) - 1) runs.set(t.color, (runs.get(t.color) ?? 0) + 1);
       last.set(t.color, t.tail);
     }
@@ -76,7 +77,9 @@ function trafficProblem(lvl: Level, sol: Solution, secs = 240): string | null {
       }
     }
   }
-  const stuck = lvl.colors.filter((c) => (runs.get(c) ?? 0) < 10);
+  // A train that never waits makes a run every length / MAX_SPEED seconds, plus a
+  // pause of under 2 s before the next: a long line makes fewer runs.
+  const stuck = lvl.colors.filter((c) => (runs.get(c) ?? 0) < Math.min(10, (0.75 * secs) / ((length.get(c) ?? 0) / MAX_SPEED + 2)));
   return stuck.length ? `line ${stuck.join(', ')} hardly runs` : null;
 }
 

@@ -18,7 +18,7 @@ export const CAR = 0.5; // car length in tiles, as in OpenTTD
 export const CARS = 3;
 export const TRAIN_LENGTH = CAR * CARS;
 /** Tiles per second, and tiles per second squared. */
-const MAX_SPEED = 1.6;
+export const MAX_SPEED = 1.6;
 const ACCEL = 0.8;
 const DECEL = 1.6;
 /** A train reserves its way this far ahead of where it would have to start braking, in tiles. */
