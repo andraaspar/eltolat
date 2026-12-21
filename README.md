@@ -93,7 +93,7 @@ beyond the map and leaving again.
   under bridges and get in nobody's way.
 - Once a level is solved, every so often a plane or a helicopter flies over
   it, high up, its shadow crossing the land below as in OpenTTD.
-- Pinch or scroll to zoom the map, drag to move it.
+- Pinch or scroll to zoom the map, as far in as you like; drag to move it.
 - The tree and house buttons (keys T and B) cut trees and cacti down to stumps
   and houses and city buildings down to their foundations, to see the track behind them; tap again to bring
   them back.
