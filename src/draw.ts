@@ -412,6 +412,8 @@ function plainGround(look: Look, s: number): string | number {
 
 /** OpenTTD's _clear_land_sprites_snow_desert: 1/4 to 4/4 snow, or in the tropics desert, on every slope. */
 const SNOW_DESERT = 4493;
+/** A crag on slope s: bare rock, the more snow on it the higher it is (see tools/build-sprites.ts). */
+const cragSprite = (lvl: Level, s: number, z: number) => `crag${(snowDensity(lvl, z) + 1) * 19 + slopeSprite(s)}`;
 
 const deserts = new WeakMap<Level, Uint8Array>();
 /**
@@ -854,6 +856,10 @@ function drawGround(ctx: CanvasRenderingContext2D, s: Scene, L: Layout) {
         const ground = (s.buildings ? spec.built : spec.site).ground;
         // Grass under a house is the climate's grass.
         sprite(ctx, ground === String(GRASS) || !ground ? clearGround(lvl, i, t.s, t.z) : ground, px, py);
+        continue;
+      }
+      if (kind === '^') {
+        sprite(ctx, cragSprite(lvl, t.s, t.z), px, py);
         continue;
       }
       const mask = tracks[i];

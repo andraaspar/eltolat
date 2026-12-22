@@ -500,6 +500,16 @@ const railsOnly = (sloped: boolean) => (idx: Uint8Array, w: number, h: number, p
 /** Polished steel, its side, and the dark groove under it (palette indices). */
 const RAIL_HEAD = 10, RAIL_SIDE = 245, RAIL_GROOVE = 216;
 
+/** Turns the grass of a ground sprite, whose colours have less blue than green, to stone: greys of OpenTTD's palette (1 to 15), a little darker. The snow stays. */
+function toStone(idx: Uint8Array, w: number, h: number, palette: number[][]) {
+  for (let k = 0; k < w * h; k++) {
+    if (!idx[k]) continue;
+    const [r, g, b] = palette[idx[k]];
+    if (b >= g) continue;
+    idx[k] = Math.max(2, Math.min(9, Math.round((r * 0.3 + g * 0.59 + b * 0.11) / 16)));
+  }
+}
+
 /** The white of a paved road's centre line, and the grey it is shaded with. */
 const LINE = 15, LINE_SHADE = 245;
 /**
@@ -647,6 +657,22 @@ for (const n of [1376, 1377, 1380, 1381]) {
       sprites.push(cutFlashing(def, `${name}/plain/lit${f}`, lit, withoutCentreLine));
     });
   }
+}
+// Crags, on every slope: bare rock, then rock with a dusting of snow, a bit more on the peaks, so it
+// never looks like the open snow. Each is
+// the arctic ground with its grass turned to grey stone, with OpenGFX's rocks (OpenTTD's SPR_OVERLAY_ROCKS_BASE) laid over it.
+{
+  const text = readFileSync(join(src, 'sprites/extra/extra-overlay-rocks.pnml'), 'utf8');
+  const m = text.match(/replacenew\s*\(\s*OVERLAY_ROCKS\s*,\s*"([^"]+)"\s*\)\s*\{([^}]*)\}/) ?? fail('no rocks in extra-overlay-rocks.pnml');
+  const rocks = entries(m[2], m[1]) as Def[];
+  if (rocks.length !== 5 * 19) fail(`found ${rocks.length} rock sprites`);
+  const grounds = [...groundSet(3981).map((n) => CLIMATES.arctic.get(n) ?? fail(`arctic has no sprite ${n}`)), ...[4493, 4493, 4493, 4512].flatMap(groundSet).map(sprite)];
+  grounds.forEach((def, k) => {
+    const s = cut(def, `crag${k}`, undefined, toStone), over = cut(rocks[k < 19 ? k : 19 + (k % 19)], '');
+    if (over.w !== s.w || over.h !== s.h) fail(`rocks ${k} don't fit the ground`);
+    for (let p = 0; p < s.w * s.h; p++) if (over.rgba[p * 4 + 3] && s.rgba[p * 4 + 3]) s.rgba.set(over.rgba.subarray(p * 4, p * 4 + 4), p * 4);
+    sprites.push(s);
+  });
 }
 for (const [climate, list] of Object.entries(CLIMATE_SPRITES) as [Climate, number[]][]) {
   for (const n of list) sprites.push(cut(CLIMATES[climate].get(n) ?? fail(`${climate} has no sprite ${n}`), `${n}/${climate}`));
@@ -896,8 +922,10 @@ the free base graphics set for OpenTTD, by \`tools/build-sprites.ts\`. Some are
 recoloured (train company colours, water shimmer, and bridges with OpenGFX's
 own recolour sprites, as OpenTTD recolours them), and the streets that rails
 run along, and those rails, are edited as described under Streets; nothing
-else is changed. \`sprites.json\` gives each sprite's rectangle in the atlas and its
-offset, keyed by its OpenGFX sprite number; foundations from OpenGFX's extra
+else is changed, but for the crags (\`crag0\` on): OpenGFX's sub-arctic grass and
+snow with the grass turned to grey stone, and its rocks laid over them.
+\`sprites.json\` gives each sprite's rectangle in the atlas and its
+offset, keyed by its OpenGFX sprite number; foundations and rocks from OpenGFX's extra
 set, which have no base sprite number, are named in \`tools/build-sprites.ts\`.
 
 Source: https://github.com/OpenTTD/OpenGFX, commit ${commit}.

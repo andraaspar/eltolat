@@ -72,6 +72,8 @@ beyond the map and leaving again.
 - Houses and dense city buildings can't be built on, terraformed or bridged
   over. Track has to thread through the streets between them, or go under them
   in a tunnel.
+- Crags, bare rock on any slope, can't be built on, terraformed or bridged over
+  either; the only way past is round them, or under them in a tunnel.
 - Paved town streets go further than OpenTTD allows: trains can run along
   them, in rails set into the road, as long as the track follows the road. A
   street's road joins the streets next to it, runs on off the map where the
@@ -108,7 +110,7 @@ beyond the map and leaving again.
   corners at most one step apart, raising or lowering a corner drags the land
   around it along. Track on slopes follows OpenTTD with "build on slopes" and
   autoslope on: it climbs a slope straight up, sits on a foundation across one,
-  and some pieces can't go on some slopes at all. Houses and water block
+  and some pieces can't go on some slopes at all. Houses, crags and water block
   terraforming; track stays only if it doesn't have to move.
 - Trains can't turn more than 45° from one piece to the next. A red ✕ marks a
   joint no train can pass.

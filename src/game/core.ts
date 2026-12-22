@@ -96,7 +96,7 @@ export type Point = [number, number];
 /** A point in tiles, with its height in height steps. */
 export type Point3 = [number, number, number];
 /** A tile's terrain: see parseLevel for the legend. */
-export type Terrain = '.' | ',' | 'T' | 'Y' | 'F' | '~' | 'H' | '#' | '=';
+export type Terrain = '.' | ',' | 'T' | 'Y' | 'F' | '~' | 'H' | '#' | '=' | '^';
 /**
  * OpenTTD's climates: temperate; arctic (sub-arctic), where the land above
  * the snow line is under snow; and tropic (sub-tropical), with desert.
@@ -268,6 +268,8 @@ export function streetProblem(lvl: Level, H: Heights, i: number, mask: number): 
 }
 /** A house or a city building: nothing can be built on it or over it. */
 export const isBuilding = (t: Terrain) => t === 'H' || t === '#';
+/** What stands on terrain t so that nothing can be built on or over it, nor the land moved, or null: a building or a crag. */
+const obstacle = (t: Terrain): string | null => (isBuilding(t) ? 'A building is in the way.' : t === '^' ? 'Rock is in the way.' : null);
 /** What clearing tile i to lay track costs: trees, cacti and farmland. */
 export const clearCost = (lvl: Level, i: number) => {
   const t = lvl.terrain[i];
@@ -300,6 +302,8 @@ export function snowDensity(lvl: Level, z: number): number {
  *   T  trees (cost extra to clear)     Y  cacti, in the desert (as trees)
  *   F  farmland (costs more to clear)  ~  water
  *   H  house                           #  city building (neither can be built on)
+ *   ^  crag: bare rock on any slope, which can't be built on, bridged or moved,
+ *      only tunnelled under
  *   =  paved street: its road joins the streets next to it, and where it
  *      ends it runs on straight to the far edge of the tile
  * On the border, a-e mark where trains of a colour come in, A-E where they leave,
@@ -320,7 +324,7 @@ export function parseLevel(def: LevelDef): Level {
       const ch = rows[r][c];
       const border = r === 0 || c === 0 || r === h + 1 || c === w + 1;
       if (!border) {
-        if (!'.,TYF~H#='.includes(ch)) throw new Error(`Level ${def.name}: unknown tile '${ch}'`);
+        if (!'.,TYF~H#=^'.includes(ch)) throw new Error(`Level ${def.name}: unknown tile '${ch}'`);
         if (ch === 'Y' && def.climate !== 'tropic') throw new Error(`Level ${def.name}: cacti grow in the tropics only`);
         terrain.push(ch as Terrain);
         continue;
@@ -496,7 +500,8 @@ export function tunnelProblem(lvl: Level, s: State, i: number): string | null {
   const t = tunnelFrom(lvl, s.heights, i);
   if (typeof t === 'string') return t;
   for (const end of [t.a, t.b]) {
-    if (isBuilding(lvl.terrain[end])) return 'A building is in the way.';
+    const blocked = obstacle(lvl.terrain[end]);
+    if (blocked) return blocked;
     if (lvl.terrain[end] === '~') return 'Can’t build on water.';
     if (isStreet(lvl.terrain[end])) return 'A tunnel can’t start in a street.';
     if (s.tracks[end]) return end === i ? 'Clear the tile first.' : 'Clear the tile at the other end first.';
@@ -637,13 +642,14 @@ export const bridgeOver = (bridges: readonly Bridge[], i: number) => bridges.fin
 /**
  * Why bridge `br` can't be built among what is already there, or null if it
  * can: its heads need clear land that no other bridge passes over along the
- * same axis or at the same height, and nothing under it may be a house or
+ * same axis or at the same height, and nothing under it may be a house, a crag or
  * another bridge, or a bridge head along the same axis or as high as it.
  * `others` are the other bridges; with `built`, br itself stands already.
  */
 export function bridgeProblem(lvl: Level, s: State, br: Bridge, others: readonly Bridge[], built = false): string | null {
   for (const end of [br.a, br.b]) {
-    if (isBuilding(lvl.terrain[end])) return 'A building is in the way.';
+    const blocked = obstacle(lvl.terrain[end]);
+    if (blocked) return blocked;
     if (lvl.terrain[end] === '~') return 'Can’t build on water.';
     if (isStreet(lvl.terrain[end])) return 'A bridge can’t start in a street.';
     if (built ? s.tracks[end] !== bridgeMask(br.dir) : s.tracks[end]) return end === br.a ? 'Clear the tile first.' : 'Clear the tile at the other end first.';
@@ -655,7 +661,8 @@ export function bridgeProblem(lvl: Level, s: State, br: Bridge, others: readonly
   }
   for (const k of br.tiles.slice(1, -1)) {
     if (bridgeOver(others, k)) return 'Must demolish bridge first.';
-    if (isBuilding(lvl.terrain[k])) return 'A building is in the way.';
+    const blocked = obstacle(lvl.terrain[k]);
+    if (blocked) return blocked;
     const head = others.find((o) => o.a === k || o.b === k);
     if (head && (axis(head.dir) === axis(br.dir) || br.z <= head.z)) return 'Must demolish bridge first.';
   }
@@ -689,7 +696,8 @@ export function buildProblem(lvl: Level, s: State, i: number, p: number): string
   if (isBridge(s.tracks[i])) return 'A bridge ramp is in the way.';
   const t = lvl.terrain[i];
   if (t === '~') return 'Can’t build on water.';
-  if (isBuilding(t)) return 'A building is in the way.';
+  const blocked = obstacle(t);
+  if (blocked) return blocked;
   if (isStreet(t)) {
     const problem = streetProblem(lvl, s.heights, i, s.tracks[i] | (1 << p));
     if (problem) return problem;
@@ -706,7 +714,8 @@ export function terraform(lvl: Level, s: State, cx: number, cy: number, dir: 1 |
   const bridges = bridgesOf(lvl, s);
   for (const i of r.tiles) {
     const t = lvl.terrain[i];
-    if (isBuilding(t)) return 'A building is in the way.';
+    const blocked = obstacle(t);
+    if (blocked) return blocked;
     if (t === '~') return 'Water is in the way.';
     if (isStreet(t)) return 'A street is in the way.';
     if (isTunnel(s.tracks[i])) return 'Take up the tunnel first.';

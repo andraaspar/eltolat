@@ -628,8 +628,8 @@ export function App() {
               go on some slopes at all.
             </li>
             <li>
-              The raise and lower buttons move the corner of a tile nearest your tap by one step, dragging the land around it along. Houses and
-              water can't move, and track only stays if it doesn't have to move.
+              The raise and lower buttons move the corner of a tile nearest your tap by one step, dragging the land around it along. Houses, rock
+              and water can't move, and track only stays if it doesn't have to move.
             </li>
             <li>
               Tunnels work as in OpenTTD. With the tunnel tool, tap a slope that runs straight up into a hill: the tunnel goes straight in,
@@ -649,7 +649,7 @@ export function App() {
             </li>
             <li>Pinch or scroll to zoom the map; drag to move it.</li>
             <li>
-              Houses and city buildings can’t be built on or bridged; tunnels can run under them. The tree and house buttons (keys <b>T</b> and{' '}
+              Houses, city buildings and bare rock can’t be built on or bridged; tunnels can run under them. The tree and house buttons (keys <b>T</b> and{' '}
               <b>B</b>) cut trees down to stumps and buildings down to their foundations, to see the track behind them. Tap
               again to bring them back.
             </li>
