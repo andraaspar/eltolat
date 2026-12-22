@@ -23,6 +23,8 @@ beyond the map and leaving again.
   tap it again to take it up. `|` and `-` are corner diagonals: the half of the
   tile you tap picks which one. The dynamite (or right-click) clears a tile.
   `Z` undoes.
+- Whenever something can't be built where you tap, a message floats up saying
+  why.
 - Raise and lower (keys 5 and 6) move the corner of a tile nearest your tap by one
   step; right-click does the opposite.
 - Tunnels follow OpenTTD: with the tunnel tool (key U), tap a slope that runs

@@ -497,6 +497,9 @@ const tunnelsClash = (t: Tunnel, u: Tunnel) => t.z === u.z && t.tiles.some((i) =
 
 /** Why a tunnel can't be dug from tile i, or null if it can. */
 export function tunnelProblem(lvl: Level, s: State, i: number): string | null {
+  // What stands on the tile says more than the shape of its land.
+  const here = obstacle(lvl.terrain[i]) ?? (lvl.terrain[i] === '~' ? 'Can’t build on water.' : null);
+  if (here) return here;
   const t = tunnelFrom(lvl, s.heights, i);
   if (typeof t === 'string') return t;
   for (const end of [t.a, t.b]) {
@@ -669,11 +672,21 @@ export function bridgeProblem(lvl: Level, s: State, br: Bridge, others: readonly
   return null;
 }
 
-/** Why a bridge from tile i to tile j can't be built, or null if it can. */
+/** Why no bridge at all can have a head on tile i because of what is on it, or null if one might. */
+export function bridgeHeadProblem(lvl: Level, s: State, i: number): string | null {
+  const t = lvl.terrain[i];
+  const blocked = obstacle(t);
+  if (blocked) return blocked;
+  if (t === '~') return 'Can’t build on water.';
+  if (isStreet(t)) return 'A bridge can’t start in a street.';
+  return s.tracks[i] ? 'Clear the tile first.' : null;
+}
+
+/** Why a bridge from tile i, tapped first, to tile j can't be built, or null if it can. */
 export function newBridgeProblem(lvl: Level, s: State, i: number, j: number): string | null {
   const br = bridgeShape(lvl, s.heights, i, j);
   if (typeof br === 'string') return br;
-  return bridgeProblem(lvl, s, br, bridgesOf(lvl, s));
+  return bridgeHeadProblem(lvl, s, j) ?? bridgeProblem(lvl, s, br, bridgesOf(lvl, s));
 }
 
 /** Bridges whose definitions, masks and land are all right. */

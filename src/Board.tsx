@@ -1,7 +1,7 @@
 import { createEffect, createSignal, onSettled, Show } from 'solid-js';
 import {
+  bridgeHeadProblem,
   bridgeShape,
-  buildable,
   buildProblem,
   hasPiece,
   isBridge,
@@ -98,7 +98,10 @@ function tapAction(
     return { kind: 'bridge', x, y, start: null, bridge: analysis.bridgeAt.get(i) ?? null, removing: true, problem: null };
   }
   if (tool === 'bridge') {
-    if (bridgeStart === null || bridgeStart === i) return { kind: 'bridge', x, y, start: bridgeStart, bridge: null, removing: false, problem: null };
+    if (bridgeStart === null || bridgeStart === i) {
+      const problem = bridgeStart === null ? bridgeHeadProblem(level, state, i) : null;
+      return { kind: 'bridge', x, y, start: bridgeStart, bridge: null, removing: false, problem };
+    }
     const b = bridgeShape(level, state.heights, bridgeStart, i);
     const problem = typeof b === 'string' ? b : newBridgeProblem(level, state, bridgeStart, i);
     return { kind: 'bridge', x, y, start: bridgeStart, bridge: typeof b === 'string' ? null : b, removing: false, problem };
@@ -110,7 +113,6 @@ function tapAction(
     }
   }
   if (tool === 'tunnel') {
-    if (!buildable(level, i)) return null;
     const t = tunnelFrom(level, state.heights, i);
     return { kind: 'tunnel', x, y, tunnel: typeof t === 'string' ? null : t, removing: false, problem: tunnelProblem(level, state, i) };
   }
@@ -120,7 +122,6 @@ function tapAction(
     const up = (tool === 'raise') !== (button === 2);
     return { kind: 'corner', cx: hit.x + (hit.u >= 0.5 ? 1 : 0), cy: hit.y + (hit.v >= 0.5 ? 1 : 0), dir: up ? 1 : -1 };
   }
-  if (!buildable(level, i)) return null;
   if (tool === 'remove' || button === 2) return state.tracks[i] ? { kind: 'tile', x: hit.x, y: hit.y } : null;
   const piece = headingPiece(tool, hit.u, hit.v);
   const removing = hasPiece(state.tracks[i], piece);
@@ -378,23 +379,27 @@ export function Board(props: Props) {
       return;
     }
     const act = tapAction(level, state, analysis, cut, hit, tool, button, bridgeStart);
-    if (!act) return;
+    if (!act) {
+      // Nothing to clear needs no words, but a refusal to build does.
+      if (tool === 'remove' || button === 2) return;
+      props.onProblem(hit.inside ? 'The land is cut away here: go back up to build on it.' : 'Can’t build beyond the edge of the map.');
+      return;
+    }
     if (act.kind === 'bridge') {
       const i = act.y * level.w + act.x;
       // With no hover to show it beforehand, show what the tap did, or why it couldn't.
-      if (touch && (act.removing || (act.start !== null && act.start !== i))) flash = { hover: act, at: performance.now() };
+      if (touch && (act.removing || act.problem || (act.start !== null && act.start !== i))) flash = { hover: act, at: performance.now() };
       if (act.removing) {
         const b = act.bridge;
         const tracks = state.tracks.slice();
         tracks[i] = 0;
         if (b) for (const end of [b.a, b.b]) tracks[end] = 0;
         props.onEdit({ tracks, heights: state.heights, bridges: b ? state.bridges.filter((d) => d.a !== b.a || d.b !== b.b) : state.bridges }, p);
-      } else if (act.start === null) {
+      } else if (act.problem) props.onProblem(act.problem);
+      else if (act.start === null) {
         props.onBridgeStart(i);
         if (!bridgesFrom(level, state, i).length) props.onProblem('No bridge can be built from here.');
-      }
-      else if (act.start === i) props.onBridgeStart(null);
-      else if (act.problem) props.onProblem(act.problem);
+      } else if (act.start === i) props.onBridgeStart(null);
       else props.onBridge(act.start, i, p);
       return;
     }
